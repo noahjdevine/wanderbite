@@ -21,6 +21,7 @@ vi.mock('next/link', () => ({
       {children}
     </a>
   ),
+  useLinkStatus: () => ({ pending: false }),
 }));
 
 vi.mock('@/hooks/use-supabase-user', () => ({
