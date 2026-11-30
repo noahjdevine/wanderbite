@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { deletionBlocksNewWork } from '@/lib/account/deletion-request';
 import { verifyCronAuth } from '@/lib/cron-auth';
 import { runLeasedCron, type CronLeaseContext } from '@/lib/cron-runs';
 import { chicagoMonthStart, issueItemStatus } from '@/lib/cron-period';
@@ -86,6 +87,11 @@ async function issuePending(ctx: CronLeaseContext): Promise<void> {
       if (!(await ctx.renew())) return;
       try {
         if ((await readWorkflowVersion(item.itemKey)) === 'credits') {
+          if (await deletionBlocksNewWork(item.itemKey, 'credit-issue')) {
+            const recorded = await ctx.record(item.itemKey, 'skipped', 'deletion_pending');
+            if (!recorded) return;
+            continue;
+          }
           const { data, error } = await getSupabaseAdmin().rpc('issue_period_credits', {
             p_user_id: item.itemKey,
             p_issue_period: chicagoMonthStart(),

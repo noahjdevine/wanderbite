@@ -64,7 +64,8 @@ export function issueItemStatus(result: {
   if (
     result.reason === 'ineligible_address' ||
     result.reason === 'invalid_distance_preference' ||
-    result.reason === 'waiting_for_local_month'
+    result.reason === 'waiting_for_local_month' ||
+    result.reason === 'deletion_pending'
   ) {
     return 'skipped';
   }
