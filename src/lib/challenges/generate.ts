@@ -32,6 +32,7 @@ import { parseSealedBoosts, sealedBoostBonusCents } from '@/lib/boost/arrival';
 import { arrivalSessionsEnabled, visitProblemsEnabled } from '@/lib/boost/flag';
 import { boostDisplayZone, boostWindowLabel, challengeVisitSavings } from '@/lib/boost/savings-copy';
 import { loadMemberSavingsCorrections } from '@/lib/boost/visit-problem-store';
+import type { MemberVisitProblem } from '@/lib/boost/visit-problem';
 import { deriveVisitStatus, type VisitStatus } from '@/lib/visits/visit-status';
 import {
   deriveDistanceMatch,
@@ -115,6 +116,16 @@ export type GeneratedChallengeItem = {
     | { available: true; discount_amount_cents: number; min_spend_cents: number };
   /** Set when status is 'redeemed' (token from redemptions). */
   redemptionToken?: string | null;
+  /**
+   * True when this response already resolved the issued code.
+   * A null token then means the code is not currently issued.
+   * Absent means the card may still ask getRedemptionCode.
+   */
+  redemptionCodeResolved?: boolean;
+  /** Preloaded owner case. Only read when visitProblemLoaded is true. */
+  visitProblem?: MemberVisitProblem | null;
+  /** True when the page already read this item's visit problem. */
+  visitProblemLoaded?: boolean;
   /** Redemption row id when status is 'redeemed' (for Bite Notes, etc.). */
   redemptionId?: string | null;
   /** Derived on the server. Issued codes are not visits. */

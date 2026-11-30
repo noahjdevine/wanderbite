@@ -79,6 +79,29 @@ describe('updateSession redirectTo sanitization', () => {
     expect(location.searchParams.get('redirectTo')).toBe('/admin');
   });
 
+  it('skips auth.getUser on a public route when no session cookie is present', async () => {
+    const { updateSession } = await import('@/lib/supabase/middleware');
+    getUser.mockClear();
+    const pricing = await updateSession(new NextRequest('http://localhost/pricing'));
+    expect(pricing.headers.get('location')).toBeNull();
+    expect(getUser).not.toHaveBeenCalled();
+
+    const verifier = new NextRequest('http://localhost/roulette');
+    verifier.cookies.set('sb-example-auth-token-code-verifier', 'verifier');
+    await updateSession(verifier);
+    expect(getUser).not.toHaveBeenCalled();
+  });
+
+  it('still refreshes auth.getUser on a public route when a session cookie is present', async () => {
+    const { updateSession } = await import('@/lib/supabase/middleware');
+    getUser.mockClear();
+    const request = new NextRequest('http://localhost/restaurants');
+    request.cookies.set('sb-example-auth-token.0', 'session');
+    const res = await updateSession(request);
+    expect(res.headers.get('location')).toBeNull();
+    expect(getUser).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps harmless billing query params on redirectTo', async () => {
     const { updateSession } = await import('@/lib/supabase/middleware');
     const res = await updateSession(new NextRequest('http://localhost/billing?session=xyz'));

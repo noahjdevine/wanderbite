@@ -1,6 +1,8 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  ChallengesPending,
+  DiscoverPending,
   JournalPending,
   JourneyPending,
   PassportPending,
@@ -56,6 +58,21 @@ describe('member surface pending shells', () => {
     render(<PassportPending segment="map" />);
     expect(screen.getByRole('radio', { name: 'Map' }).getAttribute('aria-checked')).toBe('true');
     expect(document.querySelector('.wb-map-frame')).toBeTruthy();
+  });
+
+  it('paints Challenges and a night Discover shell before the page data arrives', () => {
+    const challenges = render(<ChallengesPending />);
+    expect(document.querySelector('[data-surface="challenges"]')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('Loading Challenges');
+    expect(document.querySelector('[data-surface="challenges"] .wb-dark')).toBeTruthy();
+    challenges.unmount();
+
+    render(<DiscoverPending />);
+    const discover = document.querySelector('[data-surface="discover"]');
+    expect(discover).toBeTruthy();
+    expect(discover?.className).toContain('bg-wb-night');
+    expect(discover?.className).toContain('wb-dark');
+    expect(screen.getByRole('status').textContent).toBe('Loading Discover');
   });
 
   it('follows the journey URL so Journal does not use the passport shell', () => {

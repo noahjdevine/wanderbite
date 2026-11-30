@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { redirect } from 'next/navigation';
 import { MemberLevelUpCelebration } from '@/components/journey/member-level-up';
-import { createClient } from '@/lib/supabase/server';
+import { getServerUser } from '@/lib/auth/get-server-user';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 import { getCurrentChallenge } from '@/app/actions/generate-challenge';
 import { getMemberProgress, presentMemberProgress } from '@/lib/progress/get-member-progress';
@@ -18,14 +18,14 @@ import { loadActivityNotes } from '@/lib/activities/load-notes';
 import { loadRestaurantBriefings } from '@/lib/briefings/load';
 import { loadRecipeSections } from '@/lib/recipes/load';
 import { visitProblemsEnabled } from '@/lib/boost/flag';
+import { loadOwnVisitProblems } from '@/lib/boost/visit-problem-store';
+import { applyChallengeCardReads } from '@/lib/challenges/card-reads';
+import { loadResolvedRedemptionTokens } from '@/lib/redemption-code-load';
 
 export const dynamic = 'force-dynamic';
 
 export default async function DashboardPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getServerUser();
 
   if (!user) {
     redirect('/signin?redirectTo=/dashboard');
@@ -107,24 +107,48 @@ export default async function DashboardPage() {
 
   const activityRestaurants = (currentChallenge?.items ?? []).map((item) => item.restaurant);
   const restaurantIds = activityRestaurants.map((restaurant) => restaurant.id);
+  const challengeItemIds = (currentChallenge?.items ?? []).map((item) => item.challengeItem.id);
+  const redemptionIds = (currentChallenge?.items ?? []).flatMap((item) =>
+    item.redemptionId ? [item.redemptionId] : [],
+  );
   const activityNotesMode = activitiesEnabled() && activityNotesEnabled();
-  const [progress, blockMemberGenerate, recipeSections, activitySuggestions, briefings, biteNotesRes, activityNotes] =
-    await Promise.all([
-      getMemberProgress(typedProfile.id),
-      memberGenerateBlocked(),
-      loadRecipeSections(restaurantIds),
-      activityNotesMode
-        ? Promise.resolve({ byRestaurantId: {} })
-        : loadActivitySuggestions({
-            restaurants: activityRestaurants,
-            distanceBand: typedProfile.distance_band,
-          }),
-      loadRestaurantBriefings({ restaurantIds }),
-      getBiteNotes(),
-      activityNotesMode
-        ? loadActivityNotes({ restaurantIds })
-        : Promise.resolve({ byRestaurantId: {}, namesByRestaurantId: {} }),
-    ]);
+  const [
+    progress,
+    blockMemberGenerate,
+    recipeSections,
+    activitySuggestions,
+    briefings,
+    biteNotesRes,
+    activityNotes,
+    visitProblemLoad,
+    redemptionTokens,
+  ] = await Promise.all([
+    getMemberProgress(typedProfile.id),
+    memberGenerateBlocked(),
+    loadRecipeSections(restaurantIds),
+    activityNotesMode
+      ? Promise.resolve({ byRestaurantId: {} })
+      : loadActivitySuggestions({
+          restaurants: activityRestaurants,
+          distanceBand: typedProfile.distance_band,
+        }),
+    loadRestaurantBriefings({ restaurantIds }),
+    getBiteNotes(),
+    activityNotesMode
+      ? loadActivityNotes({ restaurantIds })
+      : Promise.resolve({ byRestaurantId: {}, namesByRestaurantId: {} }),
+    visitProblemsEnabled()
+      ? loadOwnVisitProblems(typedProfile.id, challengeItemIds)
+      : Promise.resolve(null),
+    loadResolvedRedemptionTokens(redemptionIds),
+  ]);
+  const cardReads = { visitProblems: visitProblemLoad, redemptionTokens };
+  const currentChallengeForPage = currentChallenge
+    ? {
+        ...currentChallenge,
+        items: currentChallenge.items.map((item) => applyChallengeCardReads(item, cardReads)),
+      }
+    : null;
   const presentedProgress = presentMemberProgress(progress);
   const biteNotesForDash =
     biteNotesRes.ok
@@ -151,7 +175,7 @@ export default async function DashboardPage() {
         </h1>
         <DashboardClient
           launchEligible={area === 'eligible'}
-          currentChallenge={currentChallenge}
+          currentChallenge={currentChallengeForPage}
           streak={presentedProgress.streak}
           progressUnavailable={presentedProgress.progressUnavailable}
           earnedBadges={presentedProgress.earnedBadges}

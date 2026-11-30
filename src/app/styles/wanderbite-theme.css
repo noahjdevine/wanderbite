@@ -445,6 +445,9 @@
   outline-offset: 2px;
   border-radius: 16px;
 }
+.wb-tabbar > a:active {
+  opacity: 0.7;
+}
 /* Member chrome only. 80rem is the site xl breakpoint used by the #114 header. */
 .wb-member-tabbar {
   position: fixed;

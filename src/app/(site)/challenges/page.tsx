@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { redirect } from 'next/navigation';
 import { MemberLevelUpCelebration } from '@/components/journey/member-level-up';
-import { createClient } from '@/lib/supabase/server';
+import { getServerUser } from '@/lib/auth/get-server-user';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 import { getCurrentChallenge } from '@/app/actions/generate-challenge';
 import { getMemberProgress, presentMemberProgress } from '@/lib/progress/get-member-progress';
@@ -24,7 +24,9 @@ import { loadActivityNotes } from '@/lib/activities/load-notes';
 import { loadRestaurantBriefings } from '@/lib/briefings/load';
 import { loadRecipeSections } from '@/lib/recipes/load';
 import { arrivalSessionsEnabled, visitProblemsEnabled } from '@/lib/boost/flag';
-import { loadMemberMakeupSpots } from '@/lib/boost/visit-problem-store';
+import { loadMemberMakeupSpots, loadOwnVisitProblems } from '@/lib/boost/visit-problem-store';
+import { applyChallengeCardReads } from '@/lib/challenges/card-reads';
+import { loadResolvedRedemptionTokens } from '@/lib/redemption-code-load';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,10 +35,7 @@ export const dynamic = 'force-dynamic';
  * Otherwise redirects to login, onboarding, or home (landing with Club CTA).
  */
 export default async function ChallengesPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getServerUser();
 
   if (!user) {
     redirect('/signin?redirectTo=/challenges');
@@ -90,10 +89,30 @@ export default async function ChallengesPage() {
 
   const resolvedAddress = resolveProfileAddress(typedProfile);
   const area = launchAreaState(resolvedAddress);
+  const creditsWorkflow = typedProfile.workflow_version === 'credits';
+  const creditFilters = creditsWorkflow
+    ? pendingCreditsHeadFilters(typedProfile.id, new Date())
+    : null;
 
-  const [progress, biteNotesRes] = await Promise.all([
+  const [progress, biteNotesRes, creditBundle, challengeResult, makeupSpots] = await Promise.all([
     getMemberProgress(typedProfile.id),
     getBiteNotes(),
+    creditFilters
+      ? Promise.all([
+          admin
+            .from('entitlement_credits')
+            .select('id', { count: 'exact', head: true })
+            .eq('user_id', creditFilters.userId)
+            .eq('issue_period', creditFilters.issuePeriod)
+            .eq('status', creditFilters.status),
+          loadCreditsSwapRemaining(typedProfile.id),
+        ])
+      : Promise.resolve(null),
+    getCurrentChallenge().then(
+      (value) => ({ ok: true as const, value }),
+      () => ({ ok: false as const }),
+    ),
+    visitProblemsEnabled() ? loadMemberMakeupSpots(typedProfile.id) : Promise.resolve([]),
   ]);
   const presentedProgress = presentMemberProgress(progress);
   const biteNotesForDash =
@@ -109,18 +128,8 @@ export default async function ChallengesPage() {
 
   let creditHold: { pendingCount: number } | null = null;
   let creditsSwapRemaining: number | null = null;
-  const creditsWorkflow = typedProfile.workflow_version === 'credits';
-  if (creditsWorkflow) {
-    const creditFilters = pendingCreditsHeadFilters(typedProfile.id, new Date());
-    const [{ count, error: creditError }, swapRemaining] = await Promise.all([
-      admin
-        .from('entitlement_credits')
-        .select('id', { count: 'exact', head: true })
-        .eq('user_id', creditFilters.userId)
-        .eq('issue_period', creditFilters.issuePeriod)
-        .eq('status', creditFilters.status),
-      loadCreditsSwapRemaining(typedProfile.id),
-    ]);
+  if (creditBundle) {
+    const [{ count, error: creditError }, swapRemaining] = creditBundle;
     if (creditError) {
       return (
         <main className="flex min-h-screen items-center justify-center p-6">
@@ -139,10 +148,7 @@ export default async function ChallengesPage() {
     creditsSwapRemaining = swapRemaining.remaining;
   }
 
-  let currentChallenge = null;
-  try {
-    currentChallenge = await getCurrentChallenge();
-  } catch {
+  if (!challengeResult.ok) {
     return (
       <main className="flex min-h-screen items-center justify-center p-6">
         <p className="text-destructive">
@@ -151,56 +157,80 @@ export default async function ChallengesPage() {
       </main>
     );
   }
+  const currentChallenge = challengeResult.value;
 
-  let carriedCredits: CarriedCreditView[] = [];
-  if (creditsWorkflow) {
-    const excludeCreditIds = (currentChallenge?.items ?? []).flatMap((item) =>
-      item.challengeItem.credit_id ? [item.challengeItem.credit_id] : [],
+  const excludeCreditIds = (currentChallenge?.items ?? []).flatMap((item) =>
+    item.challengeItem.credit_id ? [item.challengeItem.credit_id] : [],
+  );
+  const [carriedResult, monthlyReveal] = await Promise.all([
+    creditsWorkflow
+      ? loadCarriedCreditsForUser(typedProfile.id, { excludeCreditIds })
+      : Promise.resolve({ ok: true as const, credits: [] as CarriedCreditView[] }),
+    loadMonthlyRevealForChallenges({
+      userId: typedProfile.id,
+      cycleMonth: currentChallenge?.cycle.cycle_month ?? null,
+      showCuration: showsMonthlyCuration({
+        launchEligible: area === 'eligible',
+        creditsWorkflow,
+        hasCurrentPair: Boolean(currentChallenge),
+      }),
+    }),
+  ]);
+  if (!carriedResult.ok) {
+    return (
+      <main className="flex min-h-screen items-center justify-center p-6">
+        <p className="text-destructive">{carriedResult.error}</p>
+      </main>
     );
-    const carried = await loadCarriedCreditsForUser(typedProfile.id, { excludeCreditIds });
-    if (!carried.ok) {
-      return (
-        <main className="flex min-h-screen items-center justify-center p-6">
-          <p className="text-destructive">{carried.error}</p>
-        </main>
-      );
-    }
-    carriedCredits = carried.credits;
   }
+  const carriedCredits = carriedResult.credits;
 
   const activityRestaurants = [
     ...(currentChallenge?.items ?? []).map((item) => item.restaurant),
     ...carriedCredits.flatMap((credit) => (credit.item ? [credit.item.restaurant] : [])),
   ];
   const restaurantIds = activityRestaurants.map((restaurant) => restaurant.id);
+  const challengeItemIds = [
+    ...(currentChallenge?.items ?? []).map((item) => item.challengeItem.id),
+    ...carriedCredits.flatMap((credit) => (credit.item ? [credit.item.challengeItem.id] : [])),
+  ];
+  const redemptionIds = [
+    ...(currentChallenge?.items ?? []).flatMap((item) => (item.redemptionId ? [item.redemptionId] : [])),
+    ...carriedCredits.flatMap((credit) =>
+      credit.item?.redemptionId ? [credit.item.redemptionId] : [],
+    ),
+  ];
   const activityNotesMode = activitiesEnabled() && activityNotesEnabled();
-  const [recipeSections, activitySuggestions, briefings, activityNotes] = await Promise.all([
-    loadRecipeSections(restaurantIds),
-    activityNotesMode
-      ? Promise.resolve({ byRestaurantId: {} })
-      : loadActivitySuggestions({
-          restaurants: activityRestaurants,
-          distanceBand: typedProfile.distance_band,
-        }),
-    loadRestaurantBriefings({ restaurantIds }),
-    activityNotesMode
-      ? loadActivityNotes({ restaurantIds })
-      : Promise.resolve({ byRestaurantId: {}, namesByRestaurantId: {} }),
-  ]);
-
-  const monthlyReveal = await loadMonthlyRevealForChallenges({
-    userId: typedProfile.id,
-    cycleMonth: currentChallenge?.cycle.cycle_month ?? null,
-    showCuration: showsMonthlyCuration({
-      launchEligible: area === 'eligible',
-      creditsWorkflow,
-      hasCurrentPair: Boolean(currentChallenge),
-    }),
-  });
-
-  const makeupSpots = visitProblemsEnabled()
-    ? await loadMemberMakeupSpots(typedProfile.id)
-    : [];
+  const [recipeSections, activitySuggestions, briefings, activityNotes, visitProblemLoad, redemptionTokens] =
+    await Promise.all([
+      loadRecipeSections(restaurantIds),
+      activityNotesMode
+        ? Promise.resolve({ byRestaurantId: {} })
+        : loadActivitySuggestions({
+            restaurants: activityRestaurants,
+            distanceBand: typedProfile.distance_band,
+          }),
+      loadRestaurantBriefings({ restaurantIds }),
+      activityNotesMode
+        ? loadActivityNotes({ restaurantIds })
+        : Promise.resolve({ byRestaurantId: {}, namesByRestaurantId: {} }),
+      visitProblemsEnabled()
+        ? loadOwnVisitProblems(typedProfile.id, challengeItemIds)
+        : Promise.resolve(null),
+      loadResolvedRedemptionTokens(redemptionIds),
+    ]);
+  const cardReads = { visitProblems: visitProblemLoad, redemptionTokens };
+  const currentChallengeForPage = currentChallenge
+    ? {
+        ...currentChallenge,
+        items: currentChallenge.items.map((item) => applyChallengeCardReads(item, cardReads)),
+      }
+    : null;
+  const carriedCreditsForPage = carriedCredits.map((credit) =>
+    credit.item
+      ? { ...credit, item: applyChallengeCardReads(credit.item, cardReads) }
+      : credit,
+  );
 
   return (
     <main className="min-h-screen bg-wb-cream">
@@ -217,7 +247,7 @@ export default async function ChallengesPage() {
         makeupSpots={makeupSpots}
         showIncompleteProfile={!gate.profileComplete}
         launchEligible={area === 'eligible'}
-        currentChallenge={currentChallenge}
+        currentChallenge={currentChallengeForPage}
         streak={presentedProgress.streak}
         progressUnavailable={presentedProgress.progressUnavailable}
         earnedBadges={presentedProgress.earnedBadges}
@@ -227,7 +257,7 @@ export default async function ChallengesPage() {
         memoryReturnTo="/challenges"
         creditHold={creditHold}
         creditsSwapRemaining={creditsSwapRemaining}
-        carriedCredits={carriedCredits}
+        carriedCredits={carriedCreditsForPage}
         monthlyReveal={monthlyReveal}
         recipeSections={recipeSections}
         activitySuggestions={activitySuggestions}

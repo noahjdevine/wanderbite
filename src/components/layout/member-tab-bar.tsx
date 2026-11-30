@@ -1,10 +1,11 @@
 'use client';
 
 import { Suspense, useEffect, type ReactNode } from 'react';
-import Link from 'next/link';
+import Link, { useLinkStatus } from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { BookOpen, Compass, Target, Trophy } from 'lucide-react';
+import { BookOpen, Compass, Loader2, Target, Trophy } from 'lucide-react';
 import { GlassTabBar, type GlassTabLinkProps } from '@/components/wb/glass-tab-bar';
+import { cn } from '@/lib/utils';
 import { useSupabaseUser } from '@/hooks/use-supabase-user';
 import {
   CHALLENGES_TAB_HREF,
@@ -25,10 +26,34 @@ const MEMBER_TAB_ITEMS = [
   { href: PASSPORT_TAB_HREF, label: 'Passport', icon: BookOpen },
 ] as const;
 
+function MemberTabLinkBody({ children }: { children: ReactNode }) {
+  const { pending } = useLinkStatus();
+  return (
+    <span
+      className={cn(
+        'relative flex w-full flex-col items-center justify-center gap-0.5',
+        pending && 'opacity-60',
+      )}
+      data-pending={pending ? 'true' : undefined}
+    >
+      {pending ? (
+        <>
+          <span className="sr-only">Loading</span>
+          <Loader2
+            className="absolute top-0 right-1 size-3 animate-spin motion-reduce:animate-none"
+            aria-hidden
+          />
+        </>
+      ) : null}
+      {children}
+    </span>
+  );
+}
+
 function MemberTabLink({ href, className, children, ...props }: GlassTabLinkProps) {
   return (
     <Link href={href} className={className} {...props}>
-      {children}
+      <MemberTabLinkBody>{children}</MemberTabLinkBody>
     </Link>
   );
 }

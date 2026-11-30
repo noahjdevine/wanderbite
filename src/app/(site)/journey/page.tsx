@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
-import { createClient } from '@/lib/supabase/server';
+import { getServerUser } from '@/lib/auth/get-server-user';
 import { JourneyContent } from '@/components/journey/journey-content';
 import { PassportContent } from '@/components/passport/passport-content';
 import { parseMyJourneyView } from '@/lib/my-journey-views';
@@ -24,10 +24,7 @@ export default async function JourneyPage({ searchParams }: JourneyPageProps) {
   const params = await searchParams;
   const view = parseMyJourneyView(params.view);
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getServerUser();
 
   if (!user) {
     const redirectTo =

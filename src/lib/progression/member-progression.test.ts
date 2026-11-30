@@ -1,6 +1,12 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+const getServerUser = vi.hoisted(() => vi.fn());
+
+vi.mock('@/lib/auth/get-server-user', () => ({
+  getServerUser: () => getServerUser(),
+}));
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/types/database.types';
 import { levelForXp, PROGRESSION_SCHEDULE_V1 } from '@/lib/progression/schedule';
@@ -42,6 +48,9 @@ function client(options: {
 }) {
   const calls: Call[] = [];
   const rpcCalls: string[] = [];
+  getServerUser.mockReset();
+  if (options.throwOnAuth) getServerUser.mockRejectedValue(new Error('auth down'));
+  else getServerUser.mockResolvedValue(options.userId ? { id: options.userId } : null);
   const tables = options.tables ?? {};
   const pages = new Map<string, number>();
   const supabase = {
@@ -121,7 +130,7 @@ const storedMilestones = [
 ];
 
 describe('loadMemberProgression', () => {
-  it('reads the session user through the authenticated client', async () => {
+  it('reads the cached server user and the ledger through the authenticated client', async () => {
     const { supabase, calls, rpcCalls } = client({
       userId: USER_ID,
       tables: {

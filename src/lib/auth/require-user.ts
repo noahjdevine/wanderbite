@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { createClient } from '@/lib/supabase/server';
+import { getServerUser } from '@/lib/auth/get-server-user';
 
 export type RequireUserResult =
   | { ok: true; userId: string; email: string | null }
@@ -12,8 +12,7 @@ export type RequireUserResult =
  * Never trust a `userId` argument passed from the client.
  */
 export async function requireUser(): Promise<RequireUserResult> {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getServerUser();
 
   if (!user) {
     return { ok: false, error: 'You must be signed in.' };

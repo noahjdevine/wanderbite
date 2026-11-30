@@ -195,6 +195,7 @@ export function AdventureTicket({
   const [displayCode, setDisplayCode] = useState<string | null>(item.redemptionToken ?? null);
 
   useEffect(() => {
+    if (item.redemptionCodeResolved) return;
     if (!isRedeemed || !item.redemptionId || postVerify) return;
     let cancelled = false;
     void getRedemptionCode(item.redemptionId).then((result) => {
@@ -204,7 +205,7 @@ export function AdventureTicket({
     return () => {
       cancelled = true;
     };
-  }, [isRedeemed, item.redemptionId, item.redemptionToken, postVerify]);
+  }, [isRedeemed, item.redemptionCodeResolved, item.redemptionId, item.redemptionToken, postVerify]);
 
   const hasCoords =
     item.restaurant.lat != null &&
@@ -392,6 +393,8 @@ export function AdventureTicket({
           className="border-t border-[#e3d9c6] pt-3"
           challengeItemId={item.challengeItem.id}
           redemptionId={item.redemptionId ?? null}
+          initialProblem={item.visitProblem ?? null}
+          initialLoaded={item.visitProblemLoaded === true}
         />
       ) : null}
     </ChallengeTicket>

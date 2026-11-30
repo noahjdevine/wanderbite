@@ -3,6 +3,7 @@ import { Instrument_Serif, Outfit } from "next/font/google";
 import { PostHogProvider } from "@/components/providers/posthog-provider";
 import { RecoveryRedirect } from "@/components/auth/recovery-redirect";
 import { Toaster } from "@/components/ui/sonner";
+import { SupabaseUserProvider } from "@/hooks/use-supabase-user";
 import "./globals.css";
 
 const outfit = Outfit({
@@ -68,9 +69,11 @@ export default function RootLayout({
     <html lang="en" className={instrumentSerif.variable}>
       <body className={`${outfit.variable} font-sans antialiased`}>
         <PostHogProvider>
-          <RecoveryRedirect />
-          {children}
-          <Toaster />
+          <SupabaseUserProvider>
+            <RecoveryRedirect />
+            {children}
+            <Toaster />
+          </SupabaseUserProvider>
         </PostHogProvider>
       </body>
     </html>

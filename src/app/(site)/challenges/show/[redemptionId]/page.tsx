@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 import { MemberLevelUpCelebration } from '@/components/journey/member-level-up';
 import { getRedemptionCode } from '@/app/actions/get-redemption-code';
 import { ShowRedemptionCode } from '@/components/challenges/show-redemption-code';
-import { createClient } from '@/lib/supabase/server';
+import { getServerUser } from '@/lib/auth/get-server-user';
 import { parseSealedBoosts } from '@/lib/boost/arrival';
 import { memberCodeBoostPresentation } from '@/lib/boost/confirm-visit';
 import { arrivalSessionsEnabled, visitProblemsEnabled } from '@/lib/boost/flag';
@@ -22,10 +22,7 @@ type PageProps = {
 export default async function ShowRedemptionPage({ params }: PageProps) {
   const { redemptionId } = await params;
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getServerUser();
 
   if (!user) {
     redirect(`/signin?redirectTo=${encodeURIComponent(`/challenges/show/${redemptionId}`)}`);
