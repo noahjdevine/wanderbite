@@ -4,6 +4,7 @@ import { DiscoverPick } from '@/components/discover/discover-pick';
 import { ACTIVITY_NOTE_DISCLAIMER, ACTIVITY_NOTE_HEADING } from '@/lib/activities/types';
 import { discoverMapsSearchUrl } from '@/lib/discover/directions';
 import type { DiscoverEvent } from '@/lib/discover/events';
+import { DISCOVER_ALLERGY_NOTICE } from '@/lib/discover/screen';
 import { LAUNCH_MARKET } from '@/lib/launch-market';
 
 const handlers = {
@@ -653,10 +654,18 @@ describe('DiscoverPick directions', () => {
     expect(chip.compareDocumentPosition(note!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(note!.compareDocumentPosition(dietary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(dietary.compareDocumentPosition(letsGo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(document.querySelector('[data-discover-activity-note]')?.className).toContain(
-      '[@media(max-width:390px)]:order-2',
+    const section = letsGo.closest('section');
+    expect(section?.className).toContain('flex');
+    expect(section?.className).toContain('flex-col');
+    expect(document.querySelector('[data-discover-activity-note]')?.className).toContain('max-sm:order-2');
+    expect(dietary.className).toContain('max-sm:order-1');
+    expect(letsGo.parentElement?.className).toContain('max-sm:order-1');
+    expect(screen.getByText('Tweak it:').parentElement?.className).toContain('max-sm:order-3');
+    expect(screen.getByLabelText('Tell Bea something else').closest('form')?.parentElement?.className).toContain(
+      'max-sm:order-3',
     );
-    expect(letsGo.parentElement?.className).toContain('[@media(max-width:390px)]:order-1');
+    expect(screen.getByText(DISCOVER_ALLERGY_NOTICE).className).toContain('max-sm:order-3');
+    expect(section?.innerHTML).not.toContain('max-width:390px');
     expect(screen.getByRole('heading', { name: 'Noodle House' }).id).toBe('discover-pick-heading');
   });
 
@@ -683,6 +692,11 @@ describe('DiscoverPick directions', () => {
     expect(document.querySelector('[data-activity-note] em')?.textContent).toBe('Chestnut Square Village');
     expect(screen.getAllByText(ACTIVITY_NOTE_DISCLAIMER)).toHaveLength(1);
     expect(screen.getByText('Closest pick')).toBeTruthy();
+    const letsGo = screen.getByRole('button', { name: "Let's go" });
+    expect(letsGo.parentElement?.className).toContain('max-sm:order-1');
+    expect(document.getElementById('discover-directions-note')?.className).toContain('max-sm:order-1');
+    expect(document.querySelector('[data-discover-activity-note]')?.className).toContain('max-sm:order-2');
+    expect(letsGo.closest('section')?.className).toContain('flex-col');
     cleanup();
 
     render(
@@ -699,8 +713,8 @@ describe('DiscoverPick directions', () => {
     expect(document.querySelector('[data-activity-note]')).toBeNull();
     expect(screen.queryByText(ACTIVITY_NOTE_DISCLAIMER)).toBeNull();
     expect(screen.queryByText(ACTIVITY_NOTE_HEADING)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Dietary: none set' }).className).not.toContain(
-      'max-width:390px',
-    );
+    const dietary = screen.getByRole('button', { name: 'Dietary: none set' });
+    expect(dietary.className).not.toContain('max-sm:order');
+    expect(dietary.closest('section')?.innerHTML).not.toContain('max-width:390px');
   });
 });
