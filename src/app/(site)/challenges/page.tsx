@@ -87,10 +87,30 @@ export default async function ChallengesPage() {
 
   const resolvedAddress = resolveProfileAddress(typedProfile);
   const area = launchAreaState(resolvedAddress);
+  const creditsWorkflow = typedProfile.workflow_version === 'credits';
+  const creditFilters = creditsWorkflow
+    ? pendingCreditsHeadFilters(typedProfile.id, new Date())
+    : null;
 
-  const [progress, biteNotesRes] = await Promise.all([
+  const [progress, biteNotesRes, creditBundle, challengeResult, makeupSpots] = await Promise.all([
     getMemberProgress(typedProfile.id),
     getBiteNotes(),
+    creditFilters
+      ? Promise.all([
+          admin
+            .from('entitlement_credits')
+            .select('id', { count: 'exact', head: true })
+            .eq('user_id', creditFilters.userId)
+            .eq('issue_period', creditFilters.issuePeriod)
+            .eq('status', creditFilters.status),
+          loadCreditsSwapRemaining(typedProfile.id),
+        ])
+      : Promise.resolve(null),
+    getCurrentChallenge().then(
+      (value) => ({ ok: true as const, value }),
+      () => ({ ok: false as const }),
+    ),
+    visitProblemsEnabled() ? loadMemberMakeupSpots(typedProfile.id) : Promise.resolve([]),
   ]);
   const presentedProgress = presentMemberProgress(progress);
   const biteNotesForDash =
@@ -106,18 +126,8 @@ export default async function ChallengesPage() {
 
   let creditHold: { pendingCount: number } | null = null;
   let creditsSwapRemaining: number | null = null;
-  const creditsWorkflow = typedProfile.workflow_version === 'credits';
-  if (creditsWorkflow) {
-    const creditFilters = pendingCreditsHeadFilters(typedProfile.id, new Date());
-    const [{ count, error: creditError }, swapRemaining] = await Promise.all([
-      admin
-        .from('entitlement_credits')
-        .select('id', { count: 'exact', head: true })
-        .eq('user_id', creditFilters.userId)
-        .eq('issue_period', creditFilters.issuePeriod)
-        .eq('status', creditFilters.status),
-      loadCreditsSwapRemaining(typedProfile.id),
-    ]);
+  if (creditBundle) {
+    const [{ count, error: creditError }, swapRemaining] = creditBundle;
     if (creditError) {
       return (
         <main className="flex min-h-screen items-center justify-center p-6">
@@ -136,10 +146,7 @@ export default async function ChallengesPage() {
     creditsSwapRemaining = swapRemaining.remaining;
   }
 
-  let currentChallenge = null;
-  try {
-    currentChallenge = await getCurrentChallenge();
-  } catch {
+  if (!challengeResult.ok) {
     return (
       <main className="flex min-h-screen items-center justify-center p-6">
         <p className="text-destructive">
@@ -148,22 +155,33 @@ export default async function ChallengesPage() {
       </main>
     );
   }
+  const currentChallenge = challengeResult.value;
 
-  let carriedCredits: CarriedCreditView[] = [];
-  if (creditsWorkflow) {
-    const excludeCreditIds = (currentChallenge?.items ?? []).flatMap((item) =>
-      item.challengeItem.credit_id ? [item.challengeItem.credit_id] : [],
+  const excludeCreditIds = (currentChallenge?.items ?? []).flatMap((item) =>
+    item.challengeItem.credit_id ? [item.challengeItem.credit_id] : [],
+  );
+  const [carriedResult, monthlyReveal] = await Promise.all([
+    creditsWorkflow
+      ? loadCarriedCreditsForUser(typedProfile.id, { excludeCreditIds })
+      : Promise.resolve({ ok: true as const, credits: [] as CarriedCreditView[] }),
+    loadMonthlyRevealForChallenges({
+      userId: typedProfile.id,
+      cycleMonth: currentChallenge?.cycle.cycle_month ?? null,
+      showCuration: showsMonthlyCuration({
+        launchEligible: area === 'eligible',
+        creditsWorkflow,
+        hasCurrentPair: Boolean(currentChallenge),
+      }),
+    }),
+  ]);
+  if (!carriedResult.ok) {
+    return (
+      <main className="flex min-h-screen items-center justify-center p-6">
+        <p className="text-destructive">{carriedResult.error}</p>
+      </main>
     );
-    const carried = await loadCarriedCreditsForUser(typedProfile.id, { excludeCreditIds });
-    if (!carried.ok) {
-      return (
-        <main className="flex min-h-screen items-center justify-center p-6">
-          <p className="text-destructive">{carried.error}</p>
-        </main>
-      );
-    }
-    carriedCredits = carried.credits;
   }
+  const carriedCredits = carriedResult.credits;
 
   const activityRestaurants = [
     ...(currentChallenge?.items ?? []).map((item) => item.restaurant),
@@ -184,20 +202,6 @@ export default async function ChallengesPage() {
       ? loadActivityNotes({ restaurantIds })
       : Promise.resolve({ byRestaurantId: {}, namesByRestaurantId: {} }),
   ]);
-
-  const monthlyReveal = await loadMonthlyRevealForChallenges({
-    userId: typedProfile.id,
-    cycleMonth: currentChallenge?.cycle.cycle_month ?? null,
-    showCuration: showsMonthlyCuration({
-      launchEligible: area === 'eligible',
-      creditsWorkflow,
-      hasCurrentPair: Boolean(currentChallenge),
-    }),
-  });
-
-  const makeupSpots = visitProblemsEnabled()
-    ? await loadMemberMakeupSpots(typedProfile.id)
-    : [];
 
   return (
     <main className="min-h-screen bg-wb-cream">
