@@ -1,9 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { ActivityNoteBlock } from '@/components/activities/activity-note';
 import { Bea, BEA_DISPLAY_NAME } from '@/components/bea';
 import { Chip } from '@/components/wb/chip';
 import { DiscoverPhoto } from '@/components/discover/discover-photo';
+import { cn } from '@/lib/utils';
 import { ROULETTE_MAX_MESSAGE_CHARS } from '@/lib/ai-bounds';
 import { ABOUT_BRIEFING_FIELD, formatBriefingChecked } from '@/lib/briefings/types';
 import {
@@ -101,6 +103,8 @@ export function DiscoverPick({
   const memoryStep = steps.find((step) => step.id === 'memory');
   const showStepList = listArrivedSteps && steps.length > 0;
   const facts = presentDiscoverCardFacts(outcome.event.facts);
+  const nightNote = outcome.event.activityNote;
+  const showNightNote = Boolean(nightNote && nightNote.body.trim());
   const isNewToMember = alternative
     ? outcome.event.isNewToMember === true
     : outcome.event.isNewToMember;
@@ -196,15 +200,28 @@ export function DiscoverPick({
             </div>
           ) : null}
 
+          {showNightNote && nightNote ? (
+            <div className="[@media(max-width:390px)]:order-2" data-discover-activity-note="">
+              <ActivityNoteBlock
+                headingId="discover-activity-note"
+                body={nightNote.body}
+                names={nightNote.names}
+              />
+            </div>
+          ) : null}
+
           <button
             type="button"
-            className="inline-flex h-9 w-fit items-center rounded-full border border-white/20 bg-white/10 px-3 text-[13px] text-white/90"
+            className={cn(
+              'inline-flex h-9 w-fit items-center rounded-full border border-white/20 bg-white/10 px-3 text-[13px] text-white/90',
+              showNightNote && '[@media(max-width:390px)]:order-1',
+            )}
             onClick={onDietary}
           >
             {dietaryLabel}
           </button>
 
-          <div className="grid grid-cols-[1.4fr_1fr] gap-2">
+          <div className={cn('grid grid-cols-[1.4fr_1fr] gap-2', showNightNote && '[@media(max-width:390px)]:order-1')}>
             {href ? (
               <a className="wb-cta min-h-[52px] px-4 text-base" href={href} target="_blank" rel="noopener noreferrer">
                 Let&apos;s go
@@ -225,12 +242,15 @@ export function DiscoverPick({
             </button>
           </div>
           {href ? null : (
-            <p id="discover-directions-note" className="text-xs text-white/70">
+            <p
+              id="discover-directions-note"
+              className={cn('text-xs text-white/70', showNightNote && '[@media(max-width:390px)]:order-1')}
+            >
               This card has no address, so directions stay closed.
             </p>
           )}
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className={cn('flex flex-wrap items-center gap-2', showNightNote && '[@media(max-width:390px)]:order-3')}>
             <span className="text-[13px] text-white/70">Tweak it:</span>
             {showCloser ? (
               <button type="button" className="wb-chip-glass h-9 min-h-0 px-3 text-[13px]">
@@ -245,7 +265,7 @@ export function DiscoverPick({
             </button>
           </div>
 
-          <div className="flex flex-col gap-1">
+          <div className={cn('flex flex-col gap-1', showNightNote && '[@media(max-width:390px)]:order-3')}>
             <form
               className="overflow-hidden rounded-2xl border border-white/15 bg-white/[0.06]"
               onSubmit={(event) => {
@@ -291,7 +311,9 @@ export function DiscoverPick({
             ) : null}
           </div>
 
-          <p className="text-sm text-white/75">{DISCOVER_ALLERGY_NOTICE}</p>
+          <p className={cn('text-sm text-white/75', showNightNote && '[@media(max-width:390px)]:order-3')}>
+            {DISCOVER_ALLERGY_NOTICE}
+          </p>
         </section>
       </div>
     </div>

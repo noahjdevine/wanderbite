@@ -32,6 +32,10 @@ export const NEARBY_IDEA_HEADING = 'Optional nearby idea';
 /** Shown only when an approved, still-valid personal note replaces the fact boxes. */
 export const ACTIVITY_NOTE_HEADING = 'For the rest of the night';
 
+/** One quiet line inside the night-note box. Discover and the challenge card share it. */
+export const ACTIVITY_NOTE_DISCLAIMER =
+  'Independently operated, not an official Wanderbite partner. Admission or booking may cost extra.';
+
 export type ActivityNoteMap = {
   byRestaurantId: Record<string, string>;
   /** Official name and short display name for each activity cited by the note. */

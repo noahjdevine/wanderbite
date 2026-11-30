@@ -1,5 +1,5 @@
 import { splitNoteByNames } from '@/lib/activities/note-segments';
-import { ACTIVITY_NOTE_HEADING } from '@/lib/activities/types';
+import { ACTIVITY_NOTE_DISCLAIMER, ACTIVITY_NOTE_HEADING } from '@/lib/activities/types';
 
 type ActivityNoteBlockProps = {
   headingId: string;
@@ -32,6 +32,12 @@ export function ActivityNoteBlock({ headingId, body, names = [] }: ActivityNoteB
             <span key={index}>{segment.text}</span>
           ),
         )}
+      </p>
+      <p
+        data-activity-note-disclaimer=""
+        className="m-0 mt-2 text-xs font-normal normal-case text-wb-muted"
+      >
+        {ACTIVITY_NOTE_DISCLAIMER}
       </p>
     </section>
   );
