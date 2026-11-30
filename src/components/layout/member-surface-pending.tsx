@@ -126,6 +126,25 @@ export function ChallengesPending() {
   );
 }
 
+/** Legacy Discover. Matches the light roulette page used when the stream flag is off. */
+export function RoulettePending() {
+  return (
+    <main
+      className="min-h-screen bg-gradient-to-b from-orange-50/80 to-background"
+      aria-busy="true"
+      data-surface="roulette"
+    >
+      <p className="sr-only" role="status">
+        Loading Discover
+      </p>
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-16">
+        <div className="h-10 w-72 max-w-full animate-pulse rounded-md bg-muted" />
+        <div className="h-40 animate-pulse rounded-2xl bg-muted" />
+      </div>
+    </main>
+  );
+}
+
 /** Discover. Matches the night page so the tab does not flash a light shell. */
 export function DiscoverPending() {
   return (
