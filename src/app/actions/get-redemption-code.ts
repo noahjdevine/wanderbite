@@ -1,12 +1,9 @@
 'use server';
 
 import { getServerUser } from '@/lib/auth/get-server-user';
+import { redemptionCodeFromOwnedRow } from '@/lib/redemption-code-state';
+import type { RedemptionCodeResult } from '@/lib/redemption-expiry';
 import { createClient } from '@/lib/supabase/server';
-import { decryptRedemptionCode } from '@/lib/redemption-crypto';
-import {
-  redemptionCodeStillValid,
-  type RedemptionCodeResult,
-} from '@/lib/redemption-expiry';
 
 /**
  * Returns the plaintext WB- code while status is `issued` and `expires_at` is still
@@ -51,42 +48,12 @@ export async function getRedemptionCode(redemptionId: string): Promise<Redemptio
       verified_at: string | null;
     };
 
-    if (row.user_id !== user.id) {
+    try {
+      return redemptionCodeFromOwnedRow(row, user.id);
+    } catch (e) {
+      console.error('getRedemptionCode decrypt failed', e);
       return { state: 'unavailable' };
     }
-
-    if (row.status === 'verified') {
-      return {
-        state: 'verified',
-        verifiedAt: typeof row.verified_at === 'string' ? row.verified_at : null,
-      };
-    }
-
-    const expiresAt = typeof row.expires_at === 'string' ? row.expires_at : null;
-    if (
-      expiresAt
-      && redemptionCodeStillValid({ status: row.status, expiresAt }, new Date())
-    ) {
-      if (!row.encrypted_code?.trim() || !row.code_iv?.trim()) {
-        return { state: 'unavailable' };
-      }
-      try {
-        return {
-          state: 'issued',
-          code: decryptRedemptionCode(row.encrypted_code, row.code_iv),
-          expiresAt,
-        };
-      } catch (e) {
-        console.error('getRedemptionCode decrypt failed', e);
-        return { state: 'unavailable' };
-      }
-    }
-
-    if (row.status === 'issued' || row.status === 'expired') {
-      return { state: 'expired', expiresAt };
-    }
-
-    return { state: 'unavailable' };
   } catch (e) {
     console.error('getRedemptionCode', e);
     return { state: 'unavailable' };

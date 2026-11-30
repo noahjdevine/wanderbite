@@ -3,6 +3,7 @@ import 'server-only';
 import type {
   AdminVisitProblem,
   MemberMakeupSpot,
+  MemberVisitProblem,
   RestoreCorrectionRpc,
   ReviewRpcResult,
   SavingsCorrectionRpc,
@@ -10,8 +11,10 @@ import type {
   VisitProblemCaseRow,
 } from '@/lib/boost/visit-problem';
 import {
+  currentMemberCase,
   makeupCodeIssued,
   makeupSpotAvailability,
+  toMemberVisitProblem,
   parseRestoreCorrectionRpc,
   parseReviewRpc,
   parseSavingsCorrectionRpc,
@@ -147,6 +150,49 @@ export function createSupabaseVisitProblemStore(): VisitProblemStore {
       return { ok: true, row };
     },
   };
+}
+
+export type OwnVisitProblemsLoad =
+  | { ok: true; byItemId: Record<string, MemberVisitProblem | null> }
+  | { ok: false; code: 'disabled' | 'unavailable' };
+
+/**
+ * One owner-scoped read for every challenge item on the page.
+ * Unset E07_VISIT_PROBLEMS_ENABLED returns disabled before any read.
+ * Rows are limited to userId, then reduced with the same current-case rule
+ * as getOwnVisitProblem.
+ */
+export async function loadOwnVisitProblems(
+  userId: string,
+  challengeItemIds: readonly string[],
+): Promise<OwnVisitProblemsLoad> {
+  if (!visitProblemsEnabled()) return { ok: false, code: 'disabled' };
+  const ids = [...new Set(challengeItemIds.filter((id) => id.length > 0))];
+  if (ids.length === 0) return { ok: true, byItemId: {} };
+
+  const admin = getSupabaseAdmin();
+  const { data, error } = await admin
+    .from('visit_problem_cases')
+    .select(CASE_COLUMNS)
+    .eq('user_id', userId)
+    .in('challenge_item_id', ids);
+  if (error) return { ok: false, code: 'unavailable' };
+
+  const grouped = new Map<string, VisitProblemCaseRow[]>();
+  for (const row of data ?? []) {
+    const parsed = parseVisitProblemCaseRow(row);
+    if (!parsed || parsed.user_id !== userId || !ids.includes(parsed.challenge_item_id)) continue;
+    const list = grouped.get(parsed.challenge_item_id) ?? [];
+    list.push(parsed);
+    grouped.set(parsed.challenge_item_id, list);
+  }
+
+  const byItemId: Record<string, MemberVisitProblem | null> = {};
+  for (const id of ids) {
+    const current = currentMemberCase(grouped.get(id) ?? []);
+    byItemId[id] = current ? toMemberVisitProblem(current) : null;
+  }
+  return { ok: true, byItemId };
 }
 
 const QUEUE_LIMIT = 100;

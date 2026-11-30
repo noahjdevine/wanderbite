@@ -593,7 +593,7 @@ describe('visit problem boundaries', () => {
     expect(correction).not.toMatch(
       /grant (insert|update|delete) on table public\.visit_problem_savings_adjustments to service_role/,
     );
-    expect(challenges).toMatch(/visitProblemsEnabled\(\)\s*\?\s*await loadMemberMakeupSpots/);
+    expect(challenges).toMatch(/visitProblemsEnabled\(\)\s*\?\s*(?:await\s+)?loadMemberMakeupSpots/);
     expect(partnerSource(path.join(root, 'src/app/partner'))).not.toMatch(
       /correct_visit_problem_savings|restore_visit_problem_opportunity|open_visit_problem_makeup_item|use_visit_problem_opportunity|visit_problem_savings_adjustments|visit_problem_opportunities/,
     );

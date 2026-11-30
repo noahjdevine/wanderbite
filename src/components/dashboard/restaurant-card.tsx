@@ -139,6 +139,7 @@ export function RestaurantCard({
   const [displayCode, setDisplayCode] = useState<string | null>(item.redemptionToken ?? null);
 
   useEffect(() => {
+    if (item.redemptionCodeResolved) return;
     if (!isRedeemed || !item.redemptionId) return;
     let cancelled = false;
     void getRedemptionCode(item.redemptionId).then((result) => {
@@ -148,7 +149,7 @@ export function RestaurantCard({
     return () => {
       cancelled = true;
     };
-  }, [isRedeemed, item.redemptionId, item.redemptionToken]);
+  }, [isRedeemed, item.redemptionCodeResolved, item.redemptionId, item.redemptionToken]);
   const hasCoords =
     item.restaurant.lat != null &&
     item.restaurant.lon != null &&
@@ -335,6 +336,8 @@ export function RestaurantCard({
           className="border-t border-[#e3d9c6] px-6 pt-3"
           challengeItemId={item.challengeItem.id}
           redemptionId={item.redemptionId ?? null}
+          initialProblem={item.visitProblem ?? null}
+          initialLoaded={item.visitProblemLoaded === true}
         />
       ) : null}
     </Card>

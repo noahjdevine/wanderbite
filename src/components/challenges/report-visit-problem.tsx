@@ -27,15 +27,20 @@ type ReportVisitProblemProps = {
   challengeItemId: string;
   redemptionId?: string | null;
   className?: string;
+  /** Page-loaded case. When initialLoaded is true, the mount read is skipped. */
+  initialProblem?: MemberVisitProblem | null;
+  initialLoaded?: boolean;
 };
 
 export function ReportVisitProblem({
   challengeItemId,
   redemptionId = null,
   className,
+  initialProblem = null,
+  initialLoaded = false,
 }: ReportVisitProblemProps) {
-  const [problem, setProblem] = useState<MemberVisitProblem | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [problem, setProblem] = useState<MemberVisitProblem | null>(initialProblem);
+  const [loading, setLoading] = useState(!initialLoaded);
   const [open, setOpen] = useState(false);
   const [category, setCategory] = useState<VisitProblemCategory>('check_in_code');
   const [explanation, setExplanation] = useState('');
@@ -43,6 +48,7 @@ export function ReportVisitProblem({
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    if (initialLoaded) return;
     let cancelled = false;
     void getOwnVisitProblem(challengeItemId).then((result) => {
       if (cancelled) return;
@@ -56,7 +62,7 @@ export function ReportVisitProblem({
     return () => {
       cancelled = true;
     };
-  }, [challengeItemId]);
+  }, [challengeItemId, initialLoaded]);
 
   const openCase = problem?.status === 'submitted' || problem?.status === 'under_review';
 

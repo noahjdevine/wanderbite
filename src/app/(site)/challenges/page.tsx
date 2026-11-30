@@ -24,7 +24,9 @@ import { loadActivityNotes } from '@/lib/activities/load-notes';
 import { loadRestaurantBriefings } from '@/lib/briefings/load';
 import { loadRecipeSections } from '@/lib/recipes/load';
 import { arrivalSessionsEnabled, visitProblemsEnabled } from '@/lib/boost/flag';
-import { loadMemberMakeupSpots } from '@/lib/boost/visit-problem-store';
+import { loadMemberMakeupSpots, loadOwnVisitProblems } from '@/lib/boost/visit-problem-store';
+import { applyChallengeCardReads } from '@/lib/challenges/card-reads';
+import { loadResolvedRedemptionTokens } from '@/lib/redemption-code-load';
 
 export const dynamic = 'force-dynamic';
 
@@ -188,20 +190,47 @@ export default async function ChallengesPage() {
     ...carriedCredits.flatMap((credit) => (credit.item ? [credit.item.restaurant] : [])),
   ];
   const restaurantIds = activityRestaurants.map((restaurant) => restaurant.id);
+  const challengeItemIds = [
+    ...(currentChallenge?.items ?? []).map((item) => item.challengeItem.id),
+    ...carriedCredits.flatMap((credit) => (credit.item ? [credit.item.challengeItem.id] : [])),
+  ];
+  const redemptionIds = [
+    ...(currentChallenge?.items ?? []).flatMap((item) => (item.redemptionId ? [item.redemptionId] : [])),
+    ...carriedCredits.flatMap((credit) =>
+      credit.item?.redemptionId ? [credit.item.redemptionId] : [],
+    ),
+  ];
   const activityNotesMode = activitiesEnabled() && activityNotesEnabled();
-  const [recipeSections, activitySuggestions, briefings, activityNotes] = await Promise.all([
-    loadRecipeSections(restaurantIds),
-    activityNotesMode
-      ? Promise.resolve({ byRestaurantId: {} })
-      : loadActivitySuggestions({
-          restaurants: activityRestaurants,
-          distanceBand: typedProfile.distance_band,
-        }),
-    loadRestaurantBriefings({ restaurantIds }),
-    activityNotesMode
-      ? loadActivityNotes({ restaurantIds })
-      : Promise.resolve({ byRestaurantId: {}, namesByRestaurantId: {} }),
-  ]);
+  const [recipeSections, activitySuggestions, briefings, activityNotes, visitProblemLoad, redemptionTokens] =
+    await Promise.all([
+      loadRecipeSections(restaurantIds),
+      activityNotesMode
+        ? Promise.resolve({ byRestaurantId: {} })
+        : loadActivitySuggestions({
+            restaurants: activityRestaurants,
+            distanceBand: typedProfile.distance_band,
+          }),
+      loadRestaurantBriefings({ restaurantIds }),
+      activityNotesMode
+        ? loadActivityNotes({ restaurantIds })
+        : Promise.resolve({ byRestaurantId: {}, namesByRestaurantId: {} }),
+      visitProblemsEnabled()
+        ? loadOwnVisitProblems(typedProfile.id, challengeItemIds)
+        : Promise.resolve(null),
+      loadResolvedRedemptionTokens(redemptionIds),
+    ]);
+  const cardReads = { visitProblems: visitProblemLoad, redemptionTokens };
+  const currentChallengeForPage = currentChallenge
+    ? {
+        ...currentChallenge,
+        items: currentChallenge.items.map((item) => applyChallengeCardReads(item, cardReads)),
+      }
+    : null;
+  const carriedCreditsForPage = carriedCredits.map((credit) =>
+    credit.item
+      ? { ...credit, item: applyChallengeCardReads(credit.item, cardReads) }
+      : credit,
+  );
 
   return (
     <main className="min-h-screen bg-wb-cream">
@@ -218,7 +247,7 @@ export default async function ChallengesPage() {
         makeupSpots={makeupSpots}
         showIncompleteProfile={!gate.profileComplete}
         launchEligible={area === 'eligible'}
-        currentChallenge={currentChallenge}
+        currentChallenge={currentChallengeForPage}
         streak={presentedProgress.streak}
         progressUnavailable={presentedProgress.progressUnavailable}
         earnedBadges={presentedProgress.earnedBadges}
@@ -228,7 +257,7 @@ export default async function ChallengesPage() {
         memoryReturnTo="/challenges"
         creditHold={creditHold}
         creditsSwapRemaining={creditsSwapRemaining}
-        carriedCredits={carriedCredits}
+        carriedCredits={carriedCreditsForPage}
         monthlyReveal={monthlyReveal}
         recipeSections={recipeSections}
         activitySuggestions={activitySuggestions}

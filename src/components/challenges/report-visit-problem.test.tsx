@@ -171,6 +171,16 @@ describe('report a visit problem', () => {
     expect(view.textContent).not.toContain('internal-only');
   });
 
+  it('uses the page-loaded visit problem and does not read again on mount', async () => {
+    const row = item();
+    row.visitProblemLoaded = true;
+    row.visitProblem = problem;
+    const view = await render(ticket(true, row));
+    expect(getOwnVisitProblem).not.toHaveBeenCalled();
+    expect(view.textContent).toContain('Under review');
+    expect(view.textContent).toContain('We are looking at the code.');
+  });
+
   it('does not offer a report on a swapped visit', async () => {
     const view = await render(ticket(true, item('swapped_out')));
     expect(view.textContent).not.toContain('Report it here');
