@@ -1,28 +1,12 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
+import { isPublicPath } from '@/lib/auth/sign-out-destination';
 import { drawingsAdminEnabled } from '@/lib/drawings/flag';
 import { sanitizeBrowserPath } from '@/lib/sensitive-url';
 
 /** Same shape as `hasSupabaseAuthCookie`. Chunked `.0` counts. The PKCE verifier does not. */
 function isSupabaseSessionCookie(name: string, value: string): boolean {
   return /^sb-.+-auth-token(?:\.\d+)?$/.test(name) && value.length > 0;
-}
-
-function isPublicPath(pathname: string): boolean {
-  return (
-    pathname === '/' ||
-    pathname === '/how-it-works' ||
-    pathname.startsWith('/how-it-works/') ||
-    pathname === '/pricing' ||
-    pathname.startsWith('/pricing/') ||
-    pathname === '/restaurants' ||
-    pathname.startsWith('/restaurants/') ||
-    pathname === '/partner' ||
-    pathname.startsWith('/partner/') ||
-    pathname === '/roulette' ||
-    pathname.startsWith('/roulette/') ||
-    pathname === '/email/unsubscribe'
-  );
 }
 
 const PROTECTED_ROUTES = [

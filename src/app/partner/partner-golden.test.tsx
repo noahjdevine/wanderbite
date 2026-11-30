@@ -211,8 +211,10 @@ describe('partner portal pages', () => {
 
   it('still treats partner routes as public in middleware', () => {
     const middleware = readFileSync(path.join(ROOT, 'src/lib/supabase/middleware.ts'), 'utf8');
-    expect(middleware).toMatch(/pathname === '\/partner'/);
-    expect(middleware).toMatch(/pathname\.startsWith\('\/partner\/'\)/);
+    const publicPaths = readFileSync(path.join(ROOT, 'src/lib/auth/sign-out-destination.ts'), 'utf8');
+    expect(middleware).toContain('isPublicPath(pathname)');
+    expect(publicPaths).toMatch(/pathname === '\/partner'/);
+    expect(publicPaths).toMatch(/pathname\.startsWith\('\/partner\/'\)/);
   });
 });
 

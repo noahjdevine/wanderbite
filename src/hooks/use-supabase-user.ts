@@ -3,6 +3,7 @@
 import { createContext, createElement, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
+import { isProtectedMemberPath, leaveToPublicPage, signInHrefAfterSignOut } from '@/lib/auth/sign-out-destination';
 import { createClient } from '@/lib/supabase/client';
 
 type SessionSnapshot = {
@@ -50,6 +51,7 @@ export function SupabaseUserProvider({ children }: { children: ReactNode }) {
     ready: false,
     optimisticSignedIn: false,
   });
+  const [blockedPath, setBlockedPath] = useState<string | null>(null);
 
   if (snapshot.pathname !== pathname) {
     setSnapshot({
@@ -58,6 +60,10 @@ export function SupabaseUserProvider({ children }: { children: ReactNode }) {
       ready: false,
       optimisticSignedIn: hasSupabaseAuthCookie(),
     });
+  }
+
+  if (blockedPath !== null && pathname !== blockedPath) {
+    setBlockedPath(null);
   }
 
   function client(): SupabaseClient {
@@ -70,6 +76,15 @@ export function SupabaseUserProvider({ children }: { children: ReactNode }) {
       data: { subscription },
     } = client().auth.onAuthStateChange((event, session) => {
       if (event === 'INITIAL_SESSION') return;
+      if (event === 'SIGNED_OUT') {
+        // The nav reads this context, so it flips as soon as the session is
+        // gone. The page under it is a server render. router.refresh() can
+        // reuse that segment from the client cache and commit in place of a
+        // push to /signin, which leaves the private page on screen. Drop it
+        // and replace the document with a public URL.
+        if (isProtectedMemberPath(pathname)) setBlockedPath(pathname);
+        leaveToPublicPage(signInHrefAfterSignOut(pathname, window.location.search));
+      }
       setSnapshot((current) => ({
         pathname: current.pathname,
         user: session?.user ?? null,
@@ -79,7 +94,7 @@ export function SupabaseUserProvider({ children }: { children: ReactNode }) {
     });
 
     return () => subscription.unsubscribe();
-  }, []);
+  }, [pathname]);
 
   useEffect(() => {
     let cancelled = false;
@@ -117,7 +132,12 @@ export function SupabaseUserProvider({ children }: { children: ReactNode }) {
     signedIn,
   };
 
-  return createElement(SupabaseUserContext.Provider, { value }, children);
+  const hidePrivatePage = blockedPath !== null && pathname === blockedPath;
+  const content = hidePrivatePage
+    ? createElement('p', { role: 'status', className: 'sr-only' }, 'Signing out')
+    : children;
+
+  return createElement(SupabaseUserContext.Provider, { value }, content);
 }
 
 export function useSupabaseUser(): SupabaseUserValue {

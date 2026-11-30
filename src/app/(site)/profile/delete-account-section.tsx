@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { leaveToPublicPage } from '@/lib/auth/sign-out-destination';
 import { createClient } from '@/lib/supabase/client';
 import {
   AlertDialog,
@@ -16,7 +16,6 @@ import {
 import { deleteAccount } from '@/app/actions/auth';
 
 export function DeleteAccountSection() {
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -26,8 +25,10 @@ export function DeleteAccountSection() {
       const result = await deleteAccount();
       if (result.ok) {
         await createClient().auth.signOut();
-        router.push('/');
-        router.refresh();
+        // Sign-out already starts a trip to /signin. Home is the public page
+        // for a deleted account, and it replaces that hop. Do not refresh the
+        // account page: that can keep the private render.
+        leaveToPublicPage('/');
         return;
       }
       // Could set error state and show in UI; for now rely on toast or re-open dialog with message

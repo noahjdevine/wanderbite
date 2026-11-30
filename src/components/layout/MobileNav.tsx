@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { Menu, X } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useSupabaseUser } from '@/hooks/use-supabase-user';
@@ -75,7 +75,6 @@ function MenuLinksWithSearch({
 export function MobileNav({ reportProblems = false }: { reportProblems?: boolean }) {
   const { signedIn, loading } = useSupabaseUser();
   const pathname = usePathname();
-  const router = useRouter();
   const [drawerState, setDrawerState] = useState({ pathname, open: false });
   const toggleRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLElement>(null);
@@ -131,8 +130,6 @@ export function MobileNav({ reportProblems = false }: { reportProblems?: boolean
     closeDrawer();
     const client = createClient();
     await client.auth.signOut();
-    router.push('/signin');
-    router.refresh();
   }
 
   return (

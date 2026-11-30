@@ -2,7 +2,6 @@
 
 import { Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { ChevronDown, User as UserIcon } from 'lucide-react';
 import { ReportProblemLink } from '@/components/layout/report-problem-link';
 import { createClient } from '@/lib/supabase/client';
@@ -25,13 +24,9 @@ export function AccountMenu({
   className,
   reportProblems = false,
 }: AccountMenuProps & { reportProblems?: boolean }) {
-  const router = useRouter();
-
   async function handleSignOut() {
     const client = createClient();
     await client.auth.signOut();
-    router.push('/signin');
-    router.refresh();
   }
 
   return (
