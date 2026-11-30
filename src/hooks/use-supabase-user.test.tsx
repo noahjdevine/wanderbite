@@ -18,13 +18,21 @@ vi.mock('@/lib/supabase/client', () => ({
   }),
 }));
 
-import { useSupabaseUser } from '@/hooks/use-supabase-user';
+import { SupabaseUserProvider, useSupabaseUser } from '@/hooks/use-supabase-user';
 
 let pathname = '/signin';
 
-function Probe() {
+function SessionProbe() {
   const { signedIn, loading } = useSupabaseUser();
   return <div data-signed-in={signedIn ? 'yes' : 'no'} data-loading={loading ? 'yes' : 'no'} />;
+}
+
+function Probe() {
+  return (
+    <SupabaseUserProvider>
+      <SessionProbe />
+    </SupabaseUserProvider>
+  );
 }
 
 describe('useSupabaseUser', () => {
