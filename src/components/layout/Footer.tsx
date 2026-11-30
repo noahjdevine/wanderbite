@@ -1,7 +1,6 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { ReportProblemLinkSlot } from '@/components/layout/report-problem-link';
 import { createClient } from '@/lib/supabase/client';
 import { useSupabaseUser } from '@/hooks/use-supabase-user';
@@ -9,13 +8,9 @@ import { useSupabaseUser } from '@/hooks/use-supabase-user';
 const linkClass = 'wb-footer-link';
 
 function FooterSignOut() {
-  const router = useRouter();
-
   async function handleSignOut() {
     const client = createClient();
     await client.auth.signOut();
-    router.push('/signin');
-    router.refresh();
   }
 
   return (

@@ -217,8 +217,10 @@ describe('pricing sources stay frozen', () => {
 
   it('keeps /pricing public for signed-out visitors', () => {
     const middleware = readFileSync(path.join(root, 'src/lib/supabase/middleware.ts'), 'utf8');
-    expect(middleware).toContain("pathname === '/pricing'");
-    expect(middleware).toContain("pathname.startsWith('/pricing/')");
+    const publicPaths = readFileSync(path.join(root, 'src/lib/auth/sign-out-destination.ts'), 'utf8');
+    expect(middleware).toContain('isPublicPath(pathname)');
+    expect(publicPaths).toContain("pathname === '/pricing'");
+    expect(publicPaths).toContain("pathname.startsWith('/pricing/')");
   });
 
   it('paints the primary pill from --wb-violet under .wb-pricing only', () => {
