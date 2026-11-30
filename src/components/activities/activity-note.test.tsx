@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GeneratedChallengeItem } from '@/app/actions/generate-challenge';
 import { ActivityNoteBlock } from '@/components/activities/activity-note';
-import { ACTIVITY_NOTE_HEADING } from '@/lib/activities/types';
+import { ACTIVITY_NOTE_DISCLAIMER, ACTIVITY_NOTE_HEADING } from '@/lib/activities/types';
 import { AdventureTicket } from '@/components/challenges/adventure-ticket';
 import { RestaurantCard } from '@/components/dashboard/restaurant-card';
 
@@ -138,6 +138,62 @@ describe('activity note on the card and ticket', () => {
     expect(injected.innerHTML).not.toContain('<script');
     expect(injected.textContent).toContain(hostile);
     expect(injected.querySelector('em')?.textContent).toBe(hostile);
+  });
+
+  it('renders the shared disclaimer once, inside the note box', async () => {
+    const shown = await render(
+      <ActivityNoteBlock headingId="note-disclaimer" body={NOTE} names={['Chestnut Square Village']} />,
+    );
+    const section = shown.querySelector('[data-activity-note]');
+    const disclaimers = section?.querySelectorAll('[data-activity-note-disclaimer]') ?? [];
+    expect(disclaimers).toHaveLength(1);
+    expect(disclaimers[0]?.textContent).toBe(ACTIVITY_NOTE_DISCLAIMER);
+    expect(disclaimers[0]?.className).toContain('text-xs');
+    expect(disclaimers[0]?.className).toContain('font-normal');
+    expect(disclaimers[0]?.className).toContain('text-wb-muted');
+    expect(disclaimers[0]?.className).not.toContain('uppercase');
+    expect(section?.className).toContain('bg-[#f4efe6]');
+    expect(section?.className).toContain('border-[#e3d9c6]');
+    expect(shown.textContent?.split(ACTIVITY_NOTE_DISCLAIMER)).toHaveLength(2);
+
+    const card = await render(
+      <RestaurantCard
+        item={item()}
+        cycleCreatedAt="2026-11-01T18:00:00.000Z"
+        canSwap={false}
+        isSwapping={false}
+        isRedeeming={false}
+        onSwap={() => undefined}
+        onRedeem={() => undefined}
+        activityNotesMode
+        activityNote={NOTE}
+        activityNoteNames={['Chestnut Square Village']}
+      />,
+    );
+    expect(card.querySelectorAll('[data-activity-note]')).toHaveLength(1);
+    expect(card.textContent?.split(ACTIVITY_NOTE_DISCLAIMER)).toHaveLength(2);
+    expect(card.querySelector('[data-activity-note]')?.textContent).toContain(ACTIVITY_NOTE_DISCLAIMER);
+
+    const ticket = await render(
+      <AdventureTicket
+        item={item()}
+        cycleCreatedAt="2026-11-01T18:00:00.000Z"
+        canSwap={false}
+        swapsRemaining={1}
+        isSwapping={false}
+        isRedeeming={false}
+        onSwap={() => undefined}
+        onRedeem={() => undefined}
+        activityNotesMode
+        activityNote={NOTE}
+        activityNoteNames={['Chestnut Square Village']}
+      />,
+    );
+    expect(ticket.querySelectorAll('[data-activity-note]')).toHaveLength(1);
+    expect(ticket.textContent?.split(ACTIVITY_NOTE_DISCLAIMER)).toHaveLength(2);
+    expect(ticket.querySelector('[data-activity-note-disclaimer]')?.textContent).toBe(
+      ACTIVITY_NOTE_DISCLAIMER,
+    );
   });
 
   it('keeps fact boxes when notes mode is off and hides them when the note is missing', async () => {

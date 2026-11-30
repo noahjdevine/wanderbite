@@ -1,4 +1,5 @@
-import { encodeDiscoverSse } from '@/lib/discover/events';
+import { attachActivityNote } from '@/lib/discover/activity-note';
+import { encodeDiscoverSse, type DiscoverEvent } from '@/lib/discover/events';
 import { discoverStreamEnabled } from '@/lib/discover/flag';
 import { withGuestCookie } from '@/lib/discover/http';
 import { attachMemberOffer } from '@/lib/discover/member-offer';
@@ -11,6 +12,20 @@ export const maxDuration = 60;
 
 function notFound(): NextResponse {
   return NextResponse.json({ error: 'Not found.' }, { status: 404 });
+}
+
+function withActivityNotes(offered: DiscoverEvent[], noted: DiscoverEvent[]): DiscoverEvent[] {
+  return offered.map((event, index) => {
+    const annotated = noted[index];
+    if (!annotated || annotated.type !== event.type) return event;
+    if (event.type === 'pick' && annotated.type === 'pick' && annotated.activityNote) {
+      return { ...event, activityNote: annotated.activityNote };
+    }
+    if (event.type === 'fallback' && annotated.type === 'fallback' && annotated.activityNote) {
+      return { ...event, activityNote: annotated.activityNote };
+    }
+    return event;
+  });
 }
 
 function isDiscoverCard(result: DiscoverTurnResult): result is DiscoverTurnResult & {
@@ -37,12 +52,16 @@ export async function POST(request: NextRequest) {
         result.guestCookie,
       );
     }
-    const events = await attachMemberOffer({
-      events: result.events,
-      memberUserId: result.memberUserId,
-      selectionMode: result.selectionMode,
-      restaurantId: result.body.restaurantId,
-    });
+    const [offered, noted] = await Promise.all([
+      attachMemberOffer({
+        events: result.events,
+        memberUserId: result.memberUserId,
+        selectionMode: result.selectionMode,
+        restaurantId: result.body.restaurantId,
+      }),
+      attachActivityNote({ events: result.events }),
+    ]);
+    const events = withActivityNotes(offered, noted);
     return withGuestCookie(
       new NextResponse(encodeDiscoverSse(events), {
         status: 200,

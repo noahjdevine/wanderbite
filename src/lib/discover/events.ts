@@ -80,6 +80,17 @@ export type DiscoverOffer = {
   minSpend: number;
 };
 
+/** Stream cap for an approved night note. The writer rejects anything larger. */
+export const DISCOVER_ACTIVITY_NOTE_BODY_MAX = 1000;
+export const DISCOVER_ACTIVITY_NOTE_NAMES_MAX = 4;
+export const DISCOVER_ACTIVITY_NOTE_NAME_MAX = 120;
+
+/** Approved night note. Body and place names only. No source URL and no ids. */
+export type DiscoverActivityNote = {
+  body: string;
+  names: string[];
+};
+
 export type DiscoverFood =
   | 'sushi'
   | 'pizza'
@@ -126,6 +137,8 @@ export type DiscoverEvent =
       badge?: string;
       /** True when every fitting partner was already shown and the pool restarted. */
       poolRestarted?: boolean;
+      /** Approved night note. Omitted when none is visible. */
+      activityNote?: DiscoverActivityNote;
     }
   | {
       type: 'fallback';
@@ -149,6 +162,8 @@ export type DiscoverEvent =
       badge?: string;
       /** True when every fitting partner was already shown and the pool restarted. */
       poolRestarted?: boolean;
+      /** Approved night note. Omitted when none is visible. */
+      activityNote?: DiscoverActivityNote;
     }
   | { type: 'error'; message: string };
 

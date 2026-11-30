@@ -126,4 +126,47 @@ describe('discover SSE client parser', () => {
     ];
     expect(parseDiscoverSseStream(encodeDiscoverSse(withFacts)).events).toEqual(withFacts);
   });
+
+  it('keeps an optional night note and rejects a malformed one', () => {
+    const body = 'Wander through Chestnut Square Village after dinner. The night stays easy.';
+    const names = ['Chestnut Square Village'];
+    const withNote: DiscoverEvent[] = [
+      {
+        type: 'pick',
+        partner: { id: 'rest-1', name: 'Noodle House' },
+        reason: 'Hot noodles.',
+        matched: [],
+        unknown: [],
+        unmet: [],
+        isNewToMember: false,
+        food: 'dumpling',
+        activityNote: { body, names },
+      },
+      {
+        type: 'fallback',
+        reason: 'no_match',
+        message: "Closest I've got: Noodle House. It may not match everything you asked for.",
+        alternative: { id: 'rest-1', name: 'Noodle House' },
+        activityNote: { body: 'B'.repeat(1000), names: ['A'.repeat(120), 'Square', 'Walk', 'Hall'] },
+      },
+    ];
+    expect(parseDiscoverSseStream(encodeDiscoverSse(withNote)).events).toEqual(withNote);
+
+    const base =
+      '{"type":"pick","partner":{"id":"rest-1","name":"Noodle House"},"reason":"x","matched":[],"unknown":[],"unmet":[],"isNewToMember":false,"food":"dumpling"';
+    const rejected = [
+      `${base},"activityNote":{"body":"","names":[]}}`,
+      `${base},"activityNote":{"body":"${'B'.repeat(1001)}","names":[]}}`,
+      `${base},"activityNote":{"body":"Night.","names":["a","b","c","d","e"]}}`,
+      `${base},"activityNote":{"body":"Night.","names":["${'n'.repeat(121)}"]}}`,
+      `${base},"activityNote":null}`,
+      `${base},"activityNote":{"names":[]}}`,
+      `${base},"activityNote":{"body":"Night.","names":"Square"}}`,
+    ];
+    for (const line of rejected) {
+      const parsed = parseDiscoverSseStream(`data: ${line}\n\n`);
+      expect(parsed.error).toBeTruthy();
+      expect(parsed.events).toEqual([]);
+    }
+  });
 });

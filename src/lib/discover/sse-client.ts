@@ -1,8 +1,12 @@
-import type {
-  Constraint,
-  DiscoverEvent,
-  DiscoverFood,
-  PartnerLite,
+import {
+  DISCOVER_ACTIVITY_NOTE_BODY_MAX,
+  DISCOVER_ACTIVITY_NOTE_NAME_MAX,
+  DISCOVER_ACTIVITY_NOTE_NAMES_MAX,
+  type Constraint,
+  type DiscoverActivityNote,
+  type DiscoverEvent,
+  type DiscoverFood,
+  type PartnerLite,
 } from '@/lib/discover/events';
 
 const FOOD: readonly DiscoverFood[] = [
@@ -62,6 +66,29 @@ function isFood(value: unknown): value is DiscoverFood {
   return typeof value === 'string' && FOOD.includes(value as DiscoverFood);
 }
 
+/** Optional night note. A present value that fails this shape rejects the event. */
+export function isDiscoverActivityNote(value: unknown): value is DiscoverActivityNote {
+  if (!isRecord(value)) return false;
+  if (
+    typeof value.body !== 'string' ||
+    value.body.length < 1 ||
+    value.body.length > DISCOVER_ACTIVITY_NOTE_BODY_MAX
+  ) {
+    return false;
+  }
+  if (!Array.isArray(value.names) || value.names.length > DISCOVER_ACTIVITY_NOTE_NAMES_MAX) {
+    return false;
+  }
+  return value.names.every(
+    (name) => typeof name === 'string' && name.length <= DISCOVER_ACTIVITY_NOTE_NAME_MAX,
+  );
+}
+
+function optionalActivityNote(value: Record<string, unknown>): boolean {
+  if (!Object.prototype.hasOwnProperty.call(value, 'activityNote')) return true;
+  return isDiscoverActivityNote(value.activityNote);
+}
+
 /** Accepts one JSON value from a `data:` line. Rejects anything that is not a DiscoverEvent. */
 export function isDiscoverEvent(value: unknown): value is DiscoverEvent {
   if (!isRecord(value)) return false;
@@ -72,7 +99,8 @@ export function isDiscoverEvent(value: unknown): value is DiscoverEvent {
         value.reason === 'provider_error' ||
         value.reason === 'timeout') &&
       typeof value.message === 'string' &&
-      isPartner(value.alternative)
+      isPartner(value.alternative) &&
+      optionalActivityNote(value)
     );
   }
   if (value.type === 'pick') {
@@ -88,7 +116,12 @@ export function isDiscoverEvent(value: unknown): value is DiscoverEvent {
       (item) =>
         isRecord(item) && typeof item.label === 'string' && typeof item.note === 'string',
     );
-    return unknownOk && typeof value.isNewToMember === 'boolean' && isFood(value.food);
+    return (
+      unknownOk &&
+      typeof value.isNewToMember === 'boolean' &&
+      isFood(value.food) &&
+      optionalActivityNote(value)
+    );
   }
   if (value.type !== 'step') return false;
   if (value.id === 'parse') {

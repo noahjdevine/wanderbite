@@ -57,6 +57,7 @@ import {
   DISCOVER_LINE_MAX_OUTPUT_TOKENS,
   ROULETTE_MAX_OUTPUT_TOKENS,
 } from '@/lib/ai-budget/models';
+import { resetActivitiesLogs } from '@/lib/activities/flag';
 import { resetBriefingsLogs } from '@/lib/briefings/flag';
 import { MESSAGE_EXCLUSION_EMPTY } from '@/lib/discover/code-pick';
 import { DISCOVER_AI_PICK_LOG, DISCOVER_FALLBACK_LOG } from '@/lib/discover/fallback-reason';
@@ -147,6 +148,8 @@ let profileDietary: string[] = [];
 let tables: string[] = [];
 let offerVersion: Record<string, unknown> | null = null;
 let offerAudits: Record<string, unknown>[] = [];
+let activityNoteRows: Record<string, unknown>[] | null = null;
+let activityRows: Record<string, unknown>[] | null = null;
 let warn: ReturnType<typeof vi.spyOn>;
 let errorLog: ReturnType<typeof vi.spyOn>;
 
@@ -300,7 +303,10 @@ describe('Discover stream route', () => {
     enableConfig();
     delete process.env.E06_BRIEFINGS_ENABLED;
     delete process.env.DISCOVER_CODE_PICK_ENABLED;
+    delete process.env.E06_ACTIVITIES_ENABLED;
+    delete process.env.E06_ACTIVITY_NOTES_ENABLED;
     resetBriefingsLogs();
+    resetActivitiesLogs();
     resetMemberVisitsReadLog();
     briefingResult = { data: [], error: null };
     briefingCalls = [];
@@ -318,6 +324,8 @@ describe('Discover stream route', () => {
     tables = [];
     offerVersion = null;
     offerAudits = [];
+    activityNoteRows = null;
+    activityRows = null;
     allowBillableRoulette.mockReset();
     allowBillableRoulette.mockResolvedValue(true);
     getUser.mockReset();
@@ -338,6 +346,7 @@ describe('Discover stream route', () => {
           if (table === 'redemptions') redemptionQuery.push(['in', column, value]);
           return api;
         },
+        limit: () => api,
         maybeSingle: async () => {
           if (table === 'user_profiles') {
             return {
@@ -381,7 +390,11 @@ describe('Discover stream route', () => {
                 ? { data: offerAudits, error: null }
                 : table === 'redemptions'
                   ? { data: redemptionRows, error: redemptionError }
-                  : { data: null, error: null };
+                  : table === 'restaurant_activity_notes'
+                    ? { data: activityNoteRows, error: null }
+                    : table === 'activities'
+                      ? { data: activityRows, error: null }
+                      : { data: null, error: null };
           return Promise.resolve(payload).then(resolve, reject);
         },
       };
@@ -764,6 +777,107 @@ describe('Discover stream route', () => {
     const memberPick = member.find((event) => event.type === 'pick');
     if (memberPick?.type === 'pick') expect(memberPick.partner.offer).toBeUndefined();
     expect(tables).not.toContain('offer_versions');
+  });
+
+  const NIGHT_ACTIVITY = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const NIGHT =
+    'After dinner, you could wander through Chestnut Square Village and let the meal settle while you walk. It is a small detour that keeps the night easy.';
+  const NIGHT_SOURCE = 'https://example.com/chestnut-square';
+  const NIGHT_NOTE = {
+    body: NIGHT,
+    names: ['Chestnut Square Village - McKinney', 'Chestnut Square Village'],
+  };
+
+  function enableNightNote(): void {
+    vi.stubEnv('E06_ACTIVITIES_ENABLED', 'true');
+    vi.stubEnv('E06_ACTIVITY_NOTES_ENABLED', 'true');
+    activityNoteRows = [
+      {
+        body: NIGHT,
+        status: 'approved',
+        activity_ids: [NIGHT_ACTIVITY],
+        is_sample: false,
+      },
+    ];
+    activityRows = [
+      {
+        id: NIGHT_ACTIVITY,
+        name: 'Chestnut Square Village - McKinney',
+        status: 'active',
+        is_sample: false,
+        source_url: NIGHT_SOURCE,
+        valid_from: null,
+        valid_until: null,
+        last_verified_at: new Date().toISOString(),
+      },
+    ];
+  }
+
+  it('attaches an approved night note for a guest and a member, and still attaches the offer', async () => {
+    enableNightNote();
+    const guestEvents = parseDiscoverSse(await (await POST(post())).text());
+    const guestPick = guestEvents.find((event) => event.type === 'pick');
+    expect(guestPick).toMatchObject({ type: 'pick', activityNote: NIGHT_NOTE });
+    if (guestPick?.type === 'pick') expect(guestPick.partner.offer).toBeUndefined();
+    expect(JSON.stringify(guestPick)).not.toContain(NIGHT_SOURCE);
+    expect(JSON.stringify(guestPick)).not.toContain(NIGHT_ACTIVITY);
+    for (const event of guestEvents) {
+      if (event.type !== 'pick') expect(event).not.toHaveProperty('activityNote');
+    }
+
+    getUser.mockResolvedValue({ data: { user: { id: USER } } });
+    vi.stubEnv('CHECKOUT_ENABLED', 'true');
+    offerVersion = {
+      id: 'ver-1',
+      restaurant_id: VEGAN.id,
+      tiers: [{ threshold_cents: 4000, discount_cents: 1000 }],
+      valid_from: '2020-01-01T00:00:00.000Z',
+      valid_until: '2028-01-01T00:00:00.000Z',
+      withdrawn_from_selection_at: null,
+    };
+    offerAudits = [];
+    const memberEvents = parseDiscoverSse(await (await POST(post({ user: true }))).text());
+    expect(memberEvents.find((event) => event.type === 'pick')).toMatchObject({
+      type: 'pick',
+      activityNote: NIGHT_NOTE,
+      partner: { id: VEGAN.id, offer: { amountOff: 1000, minSpend: 4000 } },
+    });
+  });
+
+  it('attaches the night note on a fallback and never on an error', async () => {
+    enableNightNote();
+    getUser.mockResolvedValue({ data: { user: { id: USER } } });
+    profileDietary = ['vegan'];
+    vi.stubEnv('WANDERBITE_AI_DISABLED', 'true');
+    const fallbackEvents = parseDiscoverSse(
+      await (
+        await POST(
+          post({
+            user: true,
+            message: 'quiet sushi',
+            body: { askTone: 'another', preferredCuisine: 'japanese' },
+          }),
+        )
+      ).text(),
+    );
+    const fallback = fallbackEvents.find((event) => event.type === 'fallback');
+    expect(fallback).toMatchObject({
+      type: 'fallback',
+      alternative: { id: VEGAN.id },
+      activityNote: NIGHT_NOTE,
+    });
+    expect(fallbackEvents.some((event) => event.type === 'error')).toBe(false);
+    for (const event of fallbackEvents) {
+      if (event.type !== 'fallback') expect(event).not.toHaveProperty('activityNote');
+    }
+    expect(JSON.stringify(fallback)).not.toContain(NIGHT_SOURCE);
+
+    tables = [];
+    const errored = await POST(post({ message: 'I cannot have shrimp' }));
+    expect(errored.status).toBe(422);
+    await expect(errored.json()).resolves.toEqual({ error: DISCOVERY_ALLERGY_ERROR });
+    expect(tables).not.toContain('restaurant_activity_notes');
+    expect(tables).not.toContain('activities');
   });
 
   it('leaves the prompt and the card unchanged when briefings are off', async () => {

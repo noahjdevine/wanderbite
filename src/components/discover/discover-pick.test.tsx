@@ -1,8 +1,10 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DiscoverPick } from '@/components/discover/discover-pick';
+import { ACTIVITY_NOTE_DISCLAIMER, ACTIVITY_NOTE_HEADING } from '@/lib/activities/types';
 import { discoverMapsSearchUrl } from '@/lib/discover/directions';
 import type { DiscoverEvent } from '@/lib/discover/events';
+import { DISCOVER_ALLERGY_NOTICE } from '@/lib/discover/screen';
 import { LAUNCH_MARKET } from '@/lib/launch-market';
 
 const handlers = {
@@ -610,5 +612,109 @@ describe('DiscoverPick directions', () => {
       />,
     );
     expect(document.querySelector('[data-discover-subtitle]')?.textContent).toBe('Historic');
+  });
+
+  const NIGHT =
+    'After dinner, wander through Chestnut Square Village and let the meal settle. The night stays easy.';
+  const NIGHT_NAMES = ['Chestnut Square Village - McKinney', 'Chestnut Square Village'];
+
+  it('shows the night note, italic names, and one disclaimer on a pick', () => {
+    const mapsUrl = discoverMapsSearchUrl('Noodle House', LAUNCH_MARKET.cityQuery);
+    render(
+      <DiscoverPick
+        outcome={{
+          kind: 'pick',
+          event: {
+            ...pickEvent({
+              id: 'rest-1',
+              name: 'Noodle House',
+              directions: { mapsUrl: mapsUrl ?? undefined },
+            }),
+            matched: ['Vegan'],
+            unknown: [{ label: 'Patio', note: 'Not listed' }],
+            activityNote: { body: NIGHT, names: NIGHT_NAMES },
+          },
+        }}
+        food="dumpling"
+        dietaryLabel="Dietary: none set"
+        {...handlers}
+      />,
+    );
+    const note = document.querySelector('[data-activity-note]');
+    expect(note?.className).toContain('bg-[#f4efe6]');
+    expect(note?.className).toContain('border-[#e3d9c6]');
+    expect(screen.getByRole('heading', { name: ACTIVITY_NOTE_HEADING })).toBeTruthy();
+    expect(note?.querySelector('em')?.textContent).toBe('Chestnut Square Village');
+    expect(screen.getAllByText(ACTIVITY_NOTE_DISCLAIMER)).toHaveLength(1);
+    expect(note?.querySelector('a')).toBeNull();
+    const chip = screen.getByText('Vegan');
+    const dietary = screen.getByRole('button', { name: 'Dietary: none set' });
+    const letsGo = screen.getByRole('link', { name: "Let's go" });
+    expect(note).toBeTruthy();
+    expect(chip.compareDocumentPosition(note!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(note!.compareDocumentPosition(dietary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(dietary.compareDocumentPosition(letsGo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const section = letsGo.closest('section');
+    expect(section?.className).toContain('flex');
+    expect(section?.className).toContain('flex-col');
+    expect(document.querySelector('[data-discover-activity-note]')?.className).toContain('max-sm:order-2');
+    expect(dietary.className).toContain('max-sm:order-1');
+    expect(letsGo.parentElement?.className).toContain('max-sm:order-1');
+    expect(screen.getByText('Tweak it:').parentElement?.className).toContain('max-sm:order-3');
+    expect(screen.getByLabelText('Tell Bea something else').closest('form')?.parentElement?.className).toContain(
+      'max-sm:order-3',
+    );
+    expect(screen.getByText(DISCOVER_ALLERGY_NOTICE).className).toContain('max-sm:order-3');
+    expect(section?.innerHTML).not.toContain('max-width:390px');
+    expect(screen.getByRole('heading', { name: 'Noodle House' }).id).toBe('discover-pick-heading');
+  });
+
+  it('shows the night note on a fallback and omits it when the card has none', () => {
+    render(
+      <DiscoverPick
+        outcome={{
+          kind: 'fallback',
+          event: {
+            type: 'fallback',
+            reason: 'no_match',
+            message: "Closest I've got: Noodle House. It may not match everything you asked for.",
+            tone: 'alternative',
+            alternative: { id: 'rest-1', name: 'Noodle House' },
+            activityNote: { body: NIGHT, names: NIGHT_NAMES },
+          },
+        }}
+        food="generic"
+        dietaryLabel="Dietary: none set"
+        {...handlers}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: ACTIVITY_NOTE_HEADING })).toBeTruthy();
+    expect(document.querySelector('[data-activity-note] em')?.textContent).toBe('Chestnut Square Village');
+    expect(screen.getAllByText(ACTIVITY_NOTE_DISCLAIMER)).toHaveLength(1);
+    expect(screen.getByText('Closest pick')).toBeTruthy();
+    const letsGo = screen.getByRole('button', { name: "Let's go" });
+    expect(letsGo.parentElement?.className).toContain('max-sm:order-1');
+    expect(document.getElementById('discover-directions-note')?.className).toContain('max-sm:order-1');
+    expect(document.querySelector('[data-discover-activity-note]')?.className).toContain('max-sm:order-2');
+    expect(letsGo.closest('section')?.className).toContain('flex-col');
+    cleanup();
+
+    render(
+      <DiscoverPick
+        outcome={{
+          kind: 'pick',
+          event: pickEvent({ id: 'rest-1', name: 'Noodle House' }),
+        }}
+        food="dumpling"
+        dietaryLabel="Dietary: none set"
+        {...handlers}
+      />,
+    );
+    expect(document.querySelector('[data-activity-note]')).toBeNull();
+    expect(screen.queryByText(ACTIVITY_NOTE_DISCLAIMER)).toBeNull();
+    expect(screen.queryByText(ACTIVITY_NOTE_HEADING)).toBeNull();
+    const dietary = screen.getByRole('button', { name: 'Dietary: none set' });
+    expect(dietary.className).not.toContain('max-sm:order');
+    expect(dietary.closest('section')?.innerHTML).not.toContain('max-width:390px');
   });
 });
