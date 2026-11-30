@@ -10,12 +10,6 @@ const nextConfig: NextConfig = {
       // The action still refuses a file over that cap.
       bodySizeLimit: 12_000_000,
     },
-    // Next 16.4.5 documents experimental.staleTimes.dynamic. Default is 0,
-    // so a repeat tap refetches immediately. 30s lets back/forward and a
-    // second tap reuse the dynamic segment. Mutations still call revalidatePath.
-    staleTimes: {
-      dynamic: 30,
-    },
   },
   env: {
     NEXT_PUBLIC_POSTHOG_HOST: process.env.POSTHOG_HOST,
