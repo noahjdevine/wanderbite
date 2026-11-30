@@ -1,0 +1,280 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { chicagoMonthStart, dailyRunKey, issueItemStatus } from '@/lib/cron-period';
+import type { Json } from '@/types/database.types';
+
+const blocks = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => false));
+
+vi.mock('@/lib/account/deletion-request', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/account/deletion-request')>(
+    '@/lib/account/deletion-request',
+  );
+  return {
+    ...actual,
+    deletionBlocksNewWork: (userId: string, scope: string) => blocks(userId, scope),
+  };
+});
+
+import { DELETION_PENDING_AI_REQUEST_ID } from '@/lib/account/deletion-request';
+import { rpcAiLoadResultPayload, rpcAiReserve } from '@/lib/ai-budget/rpcs';
+import { generateMonthlyChallengeForUser } from '@/lib/challenges/generate';
+import {
+  CREDIT_CATCHUP_JOB,
+  issueCreditCatchup,
+  type CreditCatchupLease,
+} from '@/lib/challenges/issue-credit-catchup';
+import { revealMonthlyChallengeForUser } from '@/lib/challenges/reveal';
+import {
+  ROLLOVER_JOB,
+  rolloverCredits,
+  type RolloverLease,
+} from '@/lib/challenges/rollover-credits';
+import { recordVerifiedVisitProgress } from '@/lib/progression/record-visit';
+
+const ROOT = path.resolve(__dirname, '../../..');
+const USER = '616a0000-0000-4000-8000-000000000001';
+const OTHER = '616a0000-0000-4000-8000-000000000002';
+const NOW = new Date('2026-12-01T05:30:00.000Z');
+
+function creditLease(): CreditCatchupLease & {
+  items: Map<string, { status: string; error: string | null }>;
+  finished: boolean;
+  failed: string | null;
+} {
+  const items = new Map<string, { status: string; error: string | null }>();
+  const lease = {
+    checkpoint: null as Json | null,
+    items,
+    finished: false,
+    failed: null as string | null,
+    async guardPeriod() {
+      return true;
+    },
+    async renew() {
+      return true;
+    },
+    async record(itemKey: string, status: 'pending' | 'succeeded' | 'skipped' | 'failed', error?: string | null) {
+      items.set(itemKey, { status, error: error ?? null });
+      return true;
+    },
+    async listPending() {
+      return [...items.entries()]
+        .filter(([, row]) => row.status === 'pending')
+        .map(([itemKey]) => ({ itemKey }));
+    },
+    async fail(error: string) {
+      lease.failed = error;
+    },
+    async finishClear() {
+      lease.finished = true;
+    },
+  };
+  return lease;
+}
+
+function rolloverLease(): RolloverLease & {
+  items: Map<string, { status: string; error: string | null }>;
+  finished: boolean;
+  failed: string | null;
+} {
+  const items = new Map<string, { status: string; error: string | null }>();
+  const lease = {
+    checkpoint: null as Json | null,
+    items,
+    finished: false,
+    failed: null as string | null,
+    async guardPeriod() {
+      return true;
+    },
+    async renew() {
+      return true;
+    },
+    async record(itemKey: string, status: 'pending' | 'succeeded' | 'skipped' | 'failed', error?: string | null) {
+      items.set(itemKey, { status, error: error ?? null });
+      return true;
+    },
+    async listPending() {
+      return [...items.entries()]
+        .filter(([, row]) => row.status === 'pending')
+        .map(([itemKey]) => ({ itemKey }));
+    },
+    async fail(error: string) {
+      lease.failed = error;
+    },
+    async finishClear() {
+      lease.finished = true;
+    },
+  };
+  return lease;
+}
+
+beforeEach(() => {
+  blocks.mockReset();
+  blocks.mockResolvedValue(false);
+});
+
+describe('deletion guards on Chicago-month credit paths', () => {
+  it('keeps the Chicago month and the UTC run key', () => {
+    expect(chicagoMonthStart(NOW)).toBe('2026-11-01');
+    expect(dailyRunKey(CREDIT_CATCHUP_JOB, NOW)).toBe(`${CREDIT_CATCHUP_JOB}:2026-12-01`);
+    expect(issueItemStatus({ ok: false, reason: 'deletion_pending' })).toBe('skipped');
+  });
+
+  it('skips a pending member and still issues the other', async () => {
+    blocks.mockImplementation(async (...args: unknown[]) => args[0] === USER);
+    const issued: string[] = [];
+    const lease = creditLease();
+    await issueCreditCatchup({
+      now: NOW,
+      runKey: dailyRunKey(CREDIT_CATCHUP_JOB, NOW),
+      listProfiles: async (query) => (query.afterId == null ? [{ id: USER }, { id: OTHER }] : []),
+      issuePeriodCredits: async (userId) => {
+        issued.push(userId);
+        return 'created';
+      },
+      lease,
+    });
+    expect(issued).toEqual([OTHER]);
+    expect(lease.items.get(USER)).toEqual({ status: 'skipped', error: 'deletion_pending' });
+    expect(lease.items.get(OTHER)?.status).toBe('succeeded');
+    expect(lease.finished).toBe(true);
+    expect(lease.failed).toBeNull();
+  });
+
+  it('issues both members when neither deletion is pending', async () => {
+    const issued: string[] = [];
+    const lease = creditLease();
+    await issueCreditCatchup({
+      now: NOW,
+      runKey: dailyRunKey(CREDIT_CATCHUP_JOB, NOW),
+      listProfiles: async (query) => (query.afterId == null ? [{ id: USER }, { id: OTHER }] : []),
+      issuePeriodCredits: async (userId, period) => {
+        issued.push(`${userId}:${period}`);
+        return 'created';
+      },
+      lease,
+    });
+    expect(issued).toEqual([
+      `${USER}:${chicagoMonthStart(NOW)}`,
+      `${OTHER}:${chicagoMonthStart(NOW)}`,
+    ]);
+    expect(lease.failed).toBeNull();
+  });
+
+  it('skips rollover for a pending member and still rolls the other', async () => {
+    blocks.mockImplementation(async (...args: unknown[]) => args[0] === USER);
+    const rolled: string[] = [];
+    const lease = rolloverLease();
+    await rolloverCredits({
+      now: NOW,
+      runKey: dailyRunKey(ROLLOVER_JOB, NOW),
+      listProfiles: async (query) => (query.afterId == null ? [{ id: USER }, { id: OTHER }] : []),
+      rolloverUser: async (userId) => {
+        rolled.push(userId);
+        return { outcome: 'rolled', exceptionInserted: false };
+      },
+      notifyOperator: async () => undefined,
+      lease,
+    });
+    expect(rolled).toEqual([OTHER]);
+    expect(lease.items.get(USER)).toEqual({ status: 'skipped', error: 'deletion_pending' });
+    expect(lease.items.get(OTHER)?.status).toBe('succeeded');
+    expect(lease.finished).toBe(true);
+    expect(lease.failed).toBeNull();
+  });
+});
+
+describe('assignment and provider guards', () => {
+  it('returns before assignment when deletion is pending', async () => {
+    blocks.mockResolvedValue(true);
+    const assigned = await generateMonthlyChallengeForUser(USER);
+    const revealed = await revealMonthlyChallengeForUser(USER, { summary: 'note' });
+    expect(assigned).toMatchObject({ ok: false, reason: 'deletion_pending' });
+    expect(revealed).toMatchObject({ ok: false, reason: 'deletion_pending' });
+    expect(blocks).toHaveBeenCalledWith(USER, 'challenge-assignment');
+    expect(blocks).toHaveBeenCalledWith(USER, 'challenge-reveal');
+  });
+
+  it('does not use the deletion reason when the member is clear', async () => {
+    blocks.mockResolvedValue(false);
+    const assigned = await generateMonthlyChallengeForUser(USER);
+    expect(assigned.ok).toBe(false);
+    if (!assigned.ok) expect(assigned.reason).not.toBe('deletion_pending');
+  });
+
+  it('refuses an AI reserve for a pending member and does not load that sentinel', async () => {
+    blocks.mockImplementation(async (...args: unknown[]) => args[1] === 'ai-provider');
+    const reserved = await rpcAiReserve({
+      accountTier: 'paid',
+      configVersionId: 'config',
+      featureClass: 'optional',
+      idempotencyKey: 'key',
+      modelId: 'claude-haiku-4-5-20251001',
+      priceVersionId: 'price',
+      provider: 'anthropic',
+      usageUnits: { input: 1 },
+      userId: USER,
+    });
+    expect(reserved).toMatchObject({
+      acquired: false,
+      deny_reason: 'deletion_pending',
+      request_id: DELETION_PENDING_AI_REQUEST_ID,
+    });
+    await expect(rpcAiLoadResultPayload(DELETION_PENDING_AI_REQUEST_ID)).resolves.toBeNull();
+  });
+
+  it('does not refuse a guest reserve as a member deletion', async () => {
+    blocks.mockResolvedValue(true);
+    await expect(
+      rpcAiReserve({
+        accountTier: 'guest',
+        configVersionId: 'config',
+        featureClass: 'guest',
+        idempotencyKey: 'key',
+        modelId: 'whisper-1',
+        priceVersionId: 'price',
+        provider: 'openai',
+        usageUnits: { audio_seconds: 30 },
+        userId: null,
+      }),
+    ).rejects.toThrow(/SUPABASE/);
+    expect(blocks).not.toHaveBeenCalled();
+  });
+
+  it('skips the progression ledger for a pending member and still records otherwise', async () => {
+    const rpc = vi.fn(async () => ({
+      data: { events: [{ id: 'e' }], milestones: [], entries: [] },
+      error: null,
+    }));
+    blocks.mockResolvedValue(true);
+    await expect(recordVerifiedVisitProgress({ rpc }, 'redemption-1', USER)).resolves.toEqual({
+      status: 'skipped',
+      counts: { events: 0, milestones: 0, entries: 0 },
+      reason: 'deletion_pending',
+    });
+    expect(rpc).not.toHaveBeenCalled();
+
+    blocks.mockResolvedValue(false);
+    await expect(recordVerifiedVisitProgress({ rpc }, 'redemption-1', USER)).resolves.toMatchObject({
+      status: 'recorded',
+    });
+    expect(rpc).toHaveBeenCalledOnce();
+  });
+});
+
+describe('guard wiring', () => {
+  it('checks deletion before the version-bound credit RPC and before Azure', () => {
+    const route = readFileSync(
+      path.join(ROOT, 'src/app/api/cron/issue-version-bound-challenges/route.ts'),
+      'utf8',
+    );
+    const scan = readFileSync(path.join(ROOT, 'src/app/actions/partner-bill-scan.ts'), 'utf8');
+    const middleware = readFileSync(path.join(ROOT, 'src/lib/supabase/middleware.ts'), 'utf8');
+    expect(route.indexOf('deletionBlocksNewWork')).toBeLessThan(route.indexOf("rpc('issue_period_credits'"));
+    expect(scan.indexOf('deletionBlocksNewWork')).toBeLessThan(scan.indexOf('readAzurePrebuiltReceipt'));
+    expect(middleware).toContain('isPublicPath(pathname) && !hasSessionCookie');
+    expect(middleware).not.toContain('deletionBlocksNewWork');
+    expect(middleware).not.toContain('isDeletionPending');
+  });
+});

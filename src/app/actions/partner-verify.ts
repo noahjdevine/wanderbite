@@ -406,8 +406,12 @@ export async function verifyRedemptionTokenForPartner(
         const progress = await recordVerifiedVisitProgress(
           supabase as unknown as ProgressionLedgerClient,
           redemption.id,
+          redemption.user_id,
         );
-        if (progress.status === 'error' || progress.status === 'skipped') {
+        if (
+          progress.reason !== 'deletion_pending' &&
+          (progress.status === 'error' || progress.status === 'skipped')
+        ) {
           reportProgressionLedgerFailure();
         }
       } catch {

@@ -1,4 +1,5 @@
 import { randomInt } from 'node:crypto';
+import { deletionBlocksNewWork } from '@/lib/account/deletion-request';
 import { pickDistinctRestaurants } from '@/lib/challenges/distance-pool';
 import {
   loadMonthlyChallengePool,
@@ -206,6 +207,9 @@ export async function revealMonthlyChallengeForUser(
   userId: string,
   briefInput: RevealBriefInput,
 ): Promise<RevealChallengeResult> {
+  if (await deletionBlocksNewWork(userId, 'challenge-reveal')) {
+    return { ok: false, error: 'Account deletion is pending.', reason: 'deletion_pending' };
+  }
   const brief = normalizeRevealBrief(briefInput);
   try {
     const pool = await loadMonthlyChallengePool(userId);

@@ -13,6 +13,11 @@ import {
   PASSWORD_RESET_UNAVAILABLE_MESSAGE,
   PASSWORD_RESET_VALIDATION_MESSAGE,
 } from '@/lib/password-reset';
+import {
+  deletionRequestsEnabled,
+  requestOwnAccountDeletion,
+  type OwnDeletionRpc,
+} from '@/lib/account/deletion-request';
 import { memberReceiptCleanupPort } from '@/lib/boost/receipt-admin';
 import { cleanupMemberReceiptObjects } from '@/lib/boost/receipt-retention';
 
@@ -121,15 +126,20 @@ export async function sendPasswordResetEmail(
   return { ok: true };
 }
 
-export type DeleteAccountResult = { ok: true } | { ok: false; error: string };
+export type DeleteAccountResult =
+  | { ok: true; pending?: false }
+  | { ok: true; pending: true }
+  | { ok: false; error: string };
 
 /**
- * Permanently deletes the current user's account using Supabase Admin (service role).
- * Must be called from the server; the authenticated user is identified by the session.
+ * Deletes the signed-in account, or records a pending deletion when
+ * `G16_DELETION_REQUESTS_ENABLED` is exactly `true`.
+ * The flag-off path still removes receipt objects, then the auth user.
+ * The flag-on path re-checks the session, writes one open request, and
+ * deletes nothing. Identity comes from the session, not from the client.
  */
 export async function deleteAccount(): Promise<DeleteAccountResult> {
   const { createClient: createUserClient } = await import('@/lib/supabase/server');
-  const { getSupabaseAdmin } = await import('@/lib/supabase-admin');
 
   try {
     const supabase = await createUserClient();
@@ -142,6 +152,15 @@ export async function deleteAccount(): Promise<DeleteAccountResult> {
       return { ok: false, error: 'You must be signed in to delete your account.' };
     }
 
+    if (deletionRequestsEnabled()) {
+      const recorded = await requestOwnAccountDeletion({
+        rpc: (fn) => (supabase as unknown as OwnDeletionRpc).rpc(fn),
+      });
+      if (!recorded.ok) return recorded;
+      return { ok: true, pending: true };
+    }
+
+    const { getSupabaseAdmin } = await import('@/lib/supabase-admin');
     const admin = getSupabaseAdmin();
     const receipts = await cleanupMemberReceiptObjects(memberReceiptCleanupPort(admin), user.id);
     if (!receipts.ok) {

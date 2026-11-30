@@ -14,21 +14,25 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { deleteAccount } from '@/app/actions/auth';
+import { ACCOUNT_DELETION_STARTED } from '@/lib/account/deletion-copy';
 
 export function DeleteAccountSection() {
   const [open, setOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [started, setStarted] = useState(false);
 
   async function handleConfirm() {
     setIsDeleting(true);
     try {
       const result = await deleteAccount();
       if (result.ok) {
+        const pending = result.pending === true;
+        if (pending) setStarted(true);
         await createClient().auth.signOut();
-        // Sign-out already starts a trip to /signin. Home is the public page
-        // for a deleted account, and it replaces that hop. Do not refresh the
-        // account page: that can keep the private render.
-        leaveToPublicPage('/');
+        // Sign-out fires SIGNED_OUT, which starts a trip to /signin on a
+        // protected page. Home replaces that hop. A pending deletion keeps
+        // the same destination and adds the plain confirmation.
+        leaveToPublicPage(pending ? '/?account-deletion=started' : '/');
         return;
       }
       // Could set error state and show in UI; for now rely on toast or re-open dialog with message
@@ -49,6 +53,11 @@ export function DeleteAccountSection() {
         <p className="mt-2 text-sm text-muted-foreground px-1">
           Permanently delete your account and all associated data. This cannot be undone.
         </p>
+        {started ? (
+          <p role="status" className="mt-4 text-sm text-stone-800">
+            {ACCOUNT_DELETION_STARTED}
+          </p>
+        ) : null}
         <button
           type="button"
           onClick={() => setOpen(true)}
@@ -63,8 +72,9 @@ export function DeleteAccountSection() {
           <AlertDialogHeader>
             <AlertDialogTitle>Are you sure?</AlertDialogTitle>
             <AlertDialogDescription>
-              This action is permanent and deletes all your data. You will not be able to recover
-              your account or any associated content.
+              {started
+                ? ACCOUNT_DELETION_STARTED
+                : 'This action is permanent and deletes all your data. You will not be able to recover your account or any associated content.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

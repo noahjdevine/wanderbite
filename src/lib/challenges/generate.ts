@@ -23,6 +23,7 @@ import {
   type VersionCapacityFields,
 } from '@/lib/offers/version-capacity';
 import type { Json } from '@/types/database.types';
+import { deletionBlocksNewWork } from '@/lib/account/deletion-request';
 import { varietyCycleMonthLowerBound } from '@/lib/challenges/restaurant-safety';
 import { firstRpcRow } from '@/lib/challenges/rpc';
 import { requireLaunchMarketId } from '@/lib/launch-market-server';
@@ -181,7 +182,8 @@ export type GenerateFailureReason =
   | 'below_floor'
   | 'capacity_full'
   | 'credits_pending'
-  | 'monthly_reveal';
+  | 'monthly_reveal'
+  | 'deletion_pending';
 
 export type GenerateChallengeResult =
   | { ok: true; data: GeneratedChallenge }
@@ -743,6 +745,9 @@ export async function generateMonthlyChallengeForUser(
   userId: string,
   options?: { excludeVersionBound?: boolean }
 ): Promise<GenerateChallengeResult> {
+  if (await deletionBlocksNewWork(userId, 'challenge-assignment')) {
+    return fail('deletion_pending', 'Account deletion is pending.');
+  }
   try {
     const pool = await loadMonthlyChallengePool(userId, options);
     if (!pool.ok) return pool;
