@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { redirect } from 'next/navigation';
 import { MemberLevelUpCelebration } from '@/components/journey/member-level-up';
-import { createClient } from '@/lib/supabase/server';
+import { getServerUser } from '@/lib/auth/get-server-user';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 import { getCurrentChallenge } from '@/app/actions/generate-challenge';
 import { getMemberProgress, presentMemberProgress } from '@/lib/progress/get-member-progress';
@@ -33,10 +33,7 @@ export const dynamic = 'force-dynamic';
  * Otherwise redirects to login, onboarding, or home (landing with Club CTA).
  */
 export default async function ChallengesPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getServerUser();
 
   if (!user) {
     redirect('/signin?redirectTo=/challenges');

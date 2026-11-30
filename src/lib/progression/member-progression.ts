@@ -2,6 +2,7 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/types/database.types';
+import { getServerUser } from '@/lib/auth/get-server-user';
 import {
   summarizeMemberProgression,
   type MemberProgressionSummary,
@@ -9,8 +10,10 @@ import {
 
 /**
  * Loads the signed-in member's own ledger through the request-scoped server
- * client (`createClient` from `src/lib/supabase/server`). RLS still limits
- * the read to that member. This module does not import the service-role
+ * client passed in. The session id comes from `getServerUser`, which is the
+ * same cookie session, so a page that already called it does not call
+ * `auth.getUser()` again. RLS still limits the read to that member.
+ * This module does not import the service-role
  * client, does not write, and does not read `E09_PROGRESSION_LEDGER_ENABLED`.
  * JourneyContent and MemberLevelUpCelebration call it when
  * `E09_MEMBER_PROGRESSION_UI_ENABLED` is exactly `true`.
@@ -110,8 +113,8 @@ export async function loadMemberProgression(
   const ledger = reader(supabase);
   let userId: string | null = null;
   try {
-    const { data } = await ledger.auth.getUser();
-    userId = data.user?.id ?? null;
+    const user = await getServerUser();
+    userId = user?.id ?? null;
   } catch {
     return { ok: false, error: 'unavailable' };
   }

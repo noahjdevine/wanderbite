@@ -1,5 +1,6 @@
 'use server';
 
+import { getServerUser } from '@/lib/auth/get-server-user';
 import { createClient } from '@/lib/supabase/server';
 import { decryptRedemptionCode } from '@/lib/redemption-crypto';
 import {
@@ -22,9 +23,7 @@ export async function getRedemptionCode(redemptionId: string): Promise<Redemptio
 
   try {
     const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const user = await getServerUser();
     if (!user) {
       return { state: 'unavailable' };
     }

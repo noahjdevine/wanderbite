@@ -3,6 +3,28 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { drawingsAdminEnabled } from '@/lib/drawings/flag';
 import { sanitizeBrowserPath } from '@/lib/sensitive-url';
 
+/** Same shape as `hasSupabaseAuthCookie`. Chunked `.0` counts. The PKCE verifier does not. */
+function isSupabaseSessionCookie(name: string, value: string): boolean {
+  return /^sb-.+-auth-token(?:\.\d+)?$/.test(name) && value.length > 0;
+}
+
+function isPublicPath(pathname: string): boolean {
+  return (
+    pathname === '/' ||
+    pathname === '/how-it-works' ||
+    pathname.startsWith('/how-it-works/') ||
+    pathname === '/pricing' ||
+    pathname.startsWith('/pricing/') ||
+    pathname === '/restaurants' ||
+    pathname.startsWith('/restaurants/') ||
+    pathname === '/partner' ||
+    pathname.startsWith('/partner/') ||
+    pathname === '/roulette' ||
+    pathname.startsWith('/roulette/') ||
+    pathname === '/email/unsubscribe'
+  );
+}
+
 const PROTECTED_ROUTES = [
   '/checkout',
   '/dashboard',
@@ -29,29 +51,6 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.next({ request });
   }
 
-  const response = NextResponse.next({ request });
-
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll() {
-          return request.cookies.getAll();
-        },
-        setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value, options }) =>
-            response.cookies.set(name, value, options)
-          );
-        },
-      },
-    }
-  );
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
   const code = request.nextUrl.searchParams.get('code');
   const authType = request.nextUrl.searchParams.get('type');
 
@@ -75,6 +74,37 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(recoveryUrl);
   }
 
+  // Anonymous visitors on public pages do not need a session refresh.
+  const hasSessionCookie = request.cookies
+    .getAll()
+    .some((cookie) => isSupabaseSessionCookie(cookie.name, cookie.value));
+  if (isPublicPath(pathname) && !hasSessionCookie) {
+    return NextResponse.next({ request });
+  }
+
+  const response = NextResponse.next({ request });
+
+  const supabase = createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      cookies: {
+        getAll() {
+          return request.cookies.getAll();
+        },
+        setAll(cookiesToSet) {
+          cookiesToSet.forEach(({ name, value, options }) =>
+            response.cookies.set(name, value, options)
+          );
+        },
+      },
+    }
+  );
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
   // Auth entry routes + callback: don't force session redirects here (matcher also skips many of these)
   if (
     pathname.startsWith('/auth/') ||
@@ -86,21 +116,8 @@ export async function updateSession(request: NextRequest) {
     return response;
   }
 
-  // Public routes: allow both logged-in and logged-out (no app login required)
-  const isPublic =
-    pathname === '/' ||
-    pathname === '/how-it-works' ||
-    pathname.startsWith('/how-it-works/') ||
-    pathname === '/pricing' ||
-    pathname.startsWith('/pricing/') ||
-    pathname === '/restaurants' ||
-    pathname.startsWith('/restaurants/') ||
-    pathname === '/partner' ||
-    pathname.startsWith('/partner/') ||
-    pathname === '/roulette' ||
-    pathname.startsWith('/roulette/') ||
-    pathname === '/email/unsubscribe';
-  if (isPublic) {
+  // Public routes with a session cookie: refresh, then allow both signed-in and signed-out.
+  if (isPublicPath(pathname)) {
     return response;
   }
 

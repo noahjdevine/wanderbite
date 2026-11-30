@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { redirect } from 'next/navigation';
 import { MemberLevelUpCelebration } from '@/components/journey/member-level-up';
-import { createClient } from '@/lib/supabase/server';
+import { getServerUser } from '@/lib/auth/get-server-user';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 import { getCurrentChallenge } from '@/app/actions/generate-challenge';
 import { getMemberProgress, presentMemberProgress } from '@/lib/progress/get-member-progress';
@@ -22,10 +22,7 @@ import { visitProblemsEnabled } from '@/lib/boost/flag';
 export const dynamic = 'force-dynamic';
 
 export default async function DashboardPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getServerUser();
 
   if (!user) {
     redirect('/signin?redirectTo=/dashboard');

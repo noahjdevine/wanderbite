@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
+import { getServerUser } from '@/lib/auth/get-server-user';
 import { JournalContent } from '@/components/journal/journal-content';
-import { createClient } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,10 +10,7 @@ export const metadata: Metadata = {
 };
 
 export default async function JournalPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getServerUser();
 
   if (!user) {
     redirect(`/signin?redirectTo=${encodeURIComponent('/journal')}`);
