@@ -15,6 +15,10 @@ import {
 } from '@/components/auth/account-changed-notice';
 import { LegalAttestationForm } from '@/components/legal/legal-attestation-form';
 import { LEGAL_DOCUMENT_VERSION } from '@/lib/legal-attestation';
+import {
+  AccountDeletionControls,
+  type AccountDeletionView,
+} from '@/components/account/account-deletion-controls';
 
 export function AccountClient({
   initial,
@@ -30,6 +34,8 @@ export function AccountClient({
     adventureRemindersOptedOut: boolean;
     adventureRemindersUnavailable: boolean;
     hasCurrentAttestation: boolean;
+    deletionRequestsEnabled?: boolean;
+    deletion?: AccountDeletionView | null;
   };
 }) {
   const billingLabel = useMemo(() => {
@@ -189,6 +195,18 @@ export function AccountClient({
           ) : null}
         </div>
       </section>
+
+      {initial.deletionRequestsEnabled ? (
+        <AccountDeletionControls
+          initial={
+            initial.deletion ?? {
+              chicagoDate: null,
+              scheduled: false,
+              renewalWasOffBefore: false,
+            }
+          }
+        />
+      ) : null}
     </div>
   );
 }

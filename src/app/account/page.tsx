@@ -8,6 +8,12 @@ import { nextMemberRedirect, profileGate } from '@/lib/auth/member-destinations'
 import { resolveProfileAddress } from '@/lib/launch-market';
 import type { UserPreferencesRow } from '@/types/user-preferences';
 import { hasCurrentLegalAttestation } from '@/lib/legal-attestation-status';
+import {
+  deletionRequestsEnabled,
+  readOwnPendingAccountDeletion,
+  type OwnDeletionRpc,
+} from '@/lib/account/deletion-request';
+import { formatChicagoDeletionDate } from '@/lib/account/deletion-date';
 
 export const dynamic = 'force-dynamic';
 
@@ -85,6 +91,29 @@ export default async function AccountPage() {
     current_period_end: string | null;
   };
   const resolvedAddress = resolveProfileAddress(p);
+  const deletionOn = deletionRequestsEnabled();
+  let deletionView: {
+    chicagoDate: string | null;
+    scheduled: boolean;
+    renewalWasOffBefore: boolean;
+  } | null = null;
+  if (deletionOn) {
+    const pending = await readOwnPendingAccountDeletion({
+      rpc: (fn) => (supabase as unknown as OwnDeletionRpc).rpc(fn),
+    });
+    if (
+      pending.ok &&
+      pending.request?.confirmedAt &&
+      pending.request.scheduledFor &&
+      pending.request.mode !== 'delete_now'
+    ) {
+      deletionView = {
+        chicagoDate: formatChicagoDeletionDate(pending.request.scheduledFor),
+        scheduled: true,
+        renewalWasOffBefore: pending.request.renewalWasOffBefore === true,
+      };
+    }
+  }
 
   return (
     <AccountShell>
@@ -115,6 +144,8 @@ export default async function AccountPage() {
           adventureRemindersOptedOut: reminderPrefResult.data?.opted_out === true,
           adventureRemindersUnavailable: Boolean(reminderPrefResult.error),
           hasCurrentAttestation,
+          deletionRequestsEnabled: deletionOn,
+          deletion: deletionView,
         }}
       />
     </AccountShell>

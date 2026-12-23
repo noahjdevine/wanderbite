@@ -165,8 +165,10 @@ end $$;
 set local role service_role;
 do $$
 begin
-  if public.account_deletion_is_pending('616a0000-0000-4000-8000-000000000001') is distinct from true then
-    raise exception 'FAIL: open request was not pending';
+  -- G16-B: a new request_account_deletion() row is unconfirmed and not locked.
+  -- A G16-A leftover (pending, no deletion time, stripe_sync null) stays locked.
+  if public.account_deletion_is_pending('616a0000-0000-4000-8000-000000000001') is distinct from false then
+    raise exception 'FAIL: unconfirmed G16-B request was locked';
   end if;
   if public.account_deletion_is_pending('616a0000-0000-4000-8000-000000000099') is distinct from false then
     raise exception 'FAIL: missing member was pending';

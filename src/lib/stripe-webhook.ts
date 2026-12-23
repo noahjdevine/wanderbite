@@ -8,6 +8,8 @@ import {
   stripeSubscriptionStatusToProfileStatus,
   type ProfileSubscriptionStatus,
 } from '@/lib/stripe-subscription';
+import { deletionRequestsEnabled } from '@/lib/account/deletion-request';
+import { reconcileAccountDeletionStripe } from '@/lib/account/deletion-schedule';
 
 const USER_ID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -361,6 +363,18 @@ export async function applyVerifiedStripeEvent(params: {
     metadataUserId,
     email,
   });
+
+  if (
+    deletionRequestsEnabled() &&
+    (params.event.type === 'customer.subscription.updated' ||
+      params.event.type === 'customer.subscription.deleted')
+  ) {
+    const userId =
+      metadataUserId ?? parseUserId(subscription.metadata?.userId);
+    if (userId) {
+      await reconcileAccountDeletionStripe({ userId });
+    }
+  }
 }
 
 export async function handleStripeWebhookEvent(params: {

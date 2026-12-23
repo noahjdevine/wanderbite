@@ -168,6 +168,51 @@ describe('deletion guards on Chicago-month credit paths', () => {
     expect(lease.finished).toBe(true);
   });
 
+  it('still issues a scheduled member whose deletion lookup is clear', async () => {
+    decision.mockResolvedValue('clear');
+    const issued: string[] = [];
+    const lease = creditLease();
+    await issueCreditCatchup({
+      now: NOW,
+      runKey: dailyRunKey(CREDIT_CATCHUP_JOB, NOW),
+      listProfiles: async (query) => {
+        expect(query.subscriptionStatus).toBe('active');
+        expect(query.workflowVersion).toBe('credits');
+        return query.afterId == null ? [{ id: USER }] : [];
+      },
+      issuePeriodCredits: async (userId) => {
+        issued.push(userId);
+        return 'created';
+      },
+      lease,
+    });
+    expect(issued).toEqual([USER]);
+    expect(lease.items.get(USER)?.status).toBe('succeeded');
+  });
+
+  it('still rolls a scheduled member whose deletion lookup is clear', async () => {
+    decision.mockResolvedValue('clear');
+    const rolled: string[] = [];
+    const lease = rolloverLease();
+    await rolloverCredits({
+      now: NOW,
+      runKey: dailyRunKey(ROLLOVER_JOB, NOW),
+      listProfiles: async (query) => {
+        expect(query.subscriptionStatus).toBe('active');
+        expect(query.workflowVersion).toBe('credits');
+        return query.afterId == null ? [{ id: USER }] : [];
+      },
+      rolloverUser: async (userId) => {
+        rolled.push(userId);
+        return { outcome: 'rolled', exceptionInserted: false };
+      },
+      notifyOperator: async () => undefined,
+      lease,
+    });
+    expect(rolled).toEqual([USER]);
+    expect(lease.items.get(USER)?.status).toBe('succeeded');
+  });
+
   it('issues both members when neither deletion is pending', async () => {
     const issued: string[] = [];
     const lease = creditLease();
@@ -300,6 +345,20 @@ describe('assignment and provider guards', () => {
       }),
     ).rejects.toThrow(/SUPABASE/);
     expect(decision).not.toHaveBeenCalled();
+  });
+
+  it('records a progression lookup error as a failure, not deletion_pending', async () => {
+    const rpc = vi.fn(async () => ({
+      data: { events: [{ id: 'e' }], milestones: [], entries: [] },
+      error: null,
+    }));
+    decision.mockResolvedValue('unavailable');
+    await expect(recordVerifiedVisitProgress({ rpc }, 'redemption-1', USER)).resolves.toEqual({
+      status: 'error',
+      counts: { events: 0, milestones: 0, entries: 0 },
+      reason: 'deletion_lookup_unavailable',
+    });
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   it('skips the progression ledger for a pending member and still records otherwise', async () => {

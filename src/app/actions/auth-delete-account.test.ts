@@ -5,6 +5,7 @@ const deleteUser = vi.hoisted(() => vi.fn());
 const cleanup = vi.hoisted(() => vi.fn());
 const enabled = vi.hoisted(() => vi.fn(() => false));
 const requestOwn = vi.hoisted(() => vi.fn());
+const finish = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
@@ -28,6 +29,12 @@ vi.mock('@/lib/boost/receipt-admin', () => ({
 vi.mock('@/lib/account/deletion-request', () => ({
   deletionRequestsEnabled: () => enabled(),
   requestOwnAccountDeletion: (...args: unknown[]) => requestOwn(...args),
+  markOwnDeletionDeleteNow: vi.fn(),
+}));
+
+vi.mock('@/lib/account/deletion-schedule', () => ({
+  finishDeletionRequest: (...args: unknown[]) => finish(...args),
+  undoScheduledDeletion: vi.fn(),
 }));
 
 import { deleteAccount } from '@/app/actions/auth';
@@ -40,6 +47,7 @@ beforeEach(() => {
   cleanup.mockReset();
   enabled.mockReset();
   requestOwn.mockReset();
+  finish.mockReset();
   enabled.mockReturnValue(false);
   getUser.mockResolvedValue({ data: { user: USER }, error: null });
   cleanup.mockResolvedValue({ ok: true });
@@ -54,14 +62,32 @@ describe('deleteAccount', () => {
     expect(deleteUser).toHaveBeenCalledWith(USER.id);
   });
 
-  it('records one pending request and deletes nothing while the flag is on', async () => {
+  it('schedules deletion and deletes nothing while the flag is on', async () => {
     enabled.mockReturnValue(true);
     requestOwn.mockResolvedValue({ ok: true, id: USER.id });
-    await expect(deleteAccount()).resolves.toEqual({ ok: true, pending: true });
-    await expect(deleteAccount()).resolves.toEqual({ ok: true, pending: true });
-    expect(requestOwn).toHaveBeenCalledTimes(2);
+    finish.mockResolvedValue({
+      ok: true,
+      scheduledFor: '2027-01-15T03:00:00.000Z',
+      mode: 'period_end',
+      locked: false,
+    });
+    await expect(deleteAccount()).resolves.toEqual({
+      ok: true,
+      pending: true,
+      scheduled: true,
+      scheduledFor: '2027-01-15T03:00:00.000Z',
+      chicagoDate: 'Jan 14, 2027',
+      locked: false,
+    });
+    expect(requestOwn).toHaveBeenCalledTimes(1);
+    expect(finish).toHaveBeenCalledWith({ userId: USER.id, deleteNow: false });
     expect(cleanup).not.toHaveBeenCalled();
     expect(deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('makes no Stripe schedule call while the flag is off', async () => {
+    await expect(deleteAccount()).resolves.toEqual({ ok: true });
+    expect(finish).not.toHaveBeenCalled();
   });
 
   it('does not delete when the signed-in check fails', async () => {

@@ -1,5 +1,15 @@
 # Account deletion inventory (G16-A)
 
+## G16-B note
+
+G16-B schedules deletion. It still does not delete or anonymize rows. `G16_DELETION_REQUESTS_ENABLED` stays unset until G16-C is merged.
+
+With the flag exactly `true`, Delete account writes an unconfirmed row, reads the live Stripe subscription, and stores `scheduled_for`. Paid members keep access until that instant. `account_deletion_is_pending()` is now the lock: `in_progress`, `failed`, confirmed Delete now, a confirmed schedule whose time has passed, or a G16-A leftover pending row with no deletion time. A confirmed schedule before that time is not locked, so credit catch-up and rollover still include an `active` member whose renewal is merely `cancel_at_period_end`.
+
+Paused subscriptions: Stripe docs say pausing moves `current_period_end` to the pause time, and an existing `cancel_at_period_end` moves with it. They do not clearly say what setting `cancel_at_period_end` on an already paused subscription does. G16-B uses 7 days and makes no Stripe change for `paused`.
+
+The Customer Portal is opened by `createBillingPortalSession`. Portal configuration is not in this repo, so a member may still cancel or resume renewal there during the wait. Reconcile turns renewal off again if a scheduled deletion is still open.
+
 Checked against migrations on `main` at `1629c1c0fc28206201ea62256abe42c2c2322f5e`. This slice records a deletion request and blocks new work. It does not delete or anonymize rows. Dispositions are for the later worker (G16-B). `UNKNOWN` means Noah has to decide. This file does not guess those.
 
 `src/types/database.types.ts` is the generated hosted schema and does not include this table. Do not run `npm run types:db` until the migration is applied to hosted.

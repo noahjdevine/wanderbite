@@ -143,7 +143,16 @@ describe('member request RPC', () => {
     });
     expect(read).toEqual({
       ok: true,
-      request: { id: USER, status: 'pending', requestedAt: '2026-11-30T00:00:00.000Z' },
+      request: {
+        id: USER,
+        status: 'pending',
+        requestedAt: '2026-11-30T00:00:00.000Z',
+        scheduledFor: null,
+        mode: null,
+        renewalWasOffBefore: null,
+        stripeSync: null,
+        confirmedAt: null,
+      },
     });
     await expect(
       readOwnPendingAccountDeletion({ rpc: async () => ({ data: [], error: null }) }),
