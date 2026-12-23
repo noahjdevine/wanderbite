@@ -31,10 +31,29 @@ export type OwnDeletionRpc = {
   ) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
 };
 
+export async function markOwnDeletionDeleteNow(
+  supabase: OwnDeletionRpc,
+): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  try {
+    const { data, error } = await supabase.rpc('mark_own_deletion_delete_now');
+    if (error || !isUuid(data)) {
+      return { ok: false, error: 'Could not record account deletion.' };
+    }
+    return { ok: true, id: data };
+  } catch {
+    return { ok: false, error: 'Could not record account deletion.' };
+  }
+}
+
 export type PendingDeletionRequest = {
   id: string;
   status: 'pending';
   requestedAt: string;
+  scheduledFor: string | null;
+  mode: 'period_end' | 'seven_day' | 'delete_now' | null;
+  renewalWasOffBefore: boolean | null;
+  stripeSync: string | null;
+  confirmedAt: string | null;
 };
 
 type RpcResult = { data: unknown; error: { message: string } | null };
@@ -176,13 +195,36 @@ export async function readOwnPendingAccountDeletion(
     const row = Array.isArray(data) ? data[0] : data;
     if (row == null) return { ok: true, request: null };
     if (typeof row !== 'object') return { ok: false, error: 'Could not read account deletion.' };
-    const record = row as { id?: unknown; status?: unknown; requested_at?: unknown };
+    const record = row as {
+      id?: unknown;
+      status?: unknown;
+      requested_at?: unknown;
+      scheduled_for?: unknown;
+      mode?: unknown;
+      renewal_was_off_before?: unknown;
+      stripe_sync?: unknown;
+      confirmed_at?: unknown;
+    };
     if (!isUuid(record.id) || record.status !== 'pending' || typeof record.requested_at !== 'string') {
       return { ok: false, error: 'Could not read account deletion.' };
     }
+    const mode =
+      record.mode === 'period_end' || record.mode === 'seven_day' || record.mode === 'delete_now'
+        ? record.mode
+        : null;
     return {
       ok: true,
-      request: { id: record.id, status: 'pending', requestedAt: record.requested_at },
+      request: {
+        id: record.id,
+        status: 'pending',
+        requestedAt: record.requested_at,
+        scheduledFor: typeof record.scheduled_for === 'string' ? record.scheduled_for : null,
+        mode,
+        renewalWasOffBefore:
+          typeof record.renewal_was_off_before === 'boolean' ? record.renewal_was_off_before : null,
+        stripeSync: typeof record.stripe_sync === 'string' ? record.stripe_sync : null,
+        confirmedAt: typeof record.confirmed_at === 'string' ? record.confirmed_at : null,
+      },
     };
   } catch {
     return { ok: false, error: 'Could not read account deletion.' };

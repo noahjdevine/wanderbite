@@ -10,8 +10,8 @@ export type RequireUserResult =
  * Reads the current Supabase session and returns the authenticated user.
  * Use at the top of every Server Action that needs to act on user-specific data.
  * Never trust a `userId` argument passed from the client.
- * An open deletion request is not signed in: `getServerUser` signs that
- * session out and returns null.
+ * A locked deletion is not signed in: `getServerUser` signs that
+ * session out and returns null. A scheduled deletion before its date stays signed in.
  */
 export async function requireUser(): Promise<RequireUserResult> {
   const user = await getServerUser();

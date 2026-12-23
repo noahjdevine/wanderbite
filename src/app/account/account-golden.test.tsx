@@ -32,6 +32,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     auth: { getUser },
+    rpc: async () => ({ data: [], error: null }),
   }),
 }));
 

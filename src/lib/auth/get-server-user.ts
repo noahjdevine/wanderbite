@@ -10,12 +10,12 @@ import { createClient } from '@/lib/supabase/server';
  * the session share this result. React's `cache()` is request-scoped on the
  * server and a pass-through in tests.
  *
- * An open deletion request signs this session out and returns null, so
- * `requireUser()` treats that member as signed out. The flag-off path does
- * not query. `updateSession` still returns before `getUser` on a public
- * route with no auth cookie; this check runs only after a session user exists.
- * The delete-account button still signs out through the browser `SIGNED_OUT`
- * listener, which lands a deleted account on `/`.
+ * A locked deletion signs this session out and returns null, so
+ * `requireUser()` treats that member as signed out. A confirmed schedule
+ * before its deletion time is not locked: the member stays signed in.
+ * The flag-off path does not query. `updateSession` still returns before
+ * `getUser` on a public route with no auth cookie; this check runs only
+ * after a session user exists.
  */
 export const getServerUser = cache(async (): Promise<User | null> => {
   const supabase = await createClient();
@@ -24,7 +24,7 @@ export const getServerUser = cache(async (): Promise<User | null> => {
   } = await supabase.auth.getUser();
   if (!user) return null;
   if (!(await isDeletionPending(user.id))) return user;
-  console.warn('[account-deletion] pending sign-out', { userId: user.id });
+  console.warn('[account-deletion] locked sign-out', { userId: user.id });
   try {
     await supabase.auth.signOut();
   } catch {

@@ -15,9 +15,19 @@ import {
 } from '@/lib/password-reset';
 import {
   deletionRequestsEnabled,
+  markOwnDeletionDeleteNow,
   requestOwnAccountDeletion,
   type OwnDeletionRpc,
 } from '@/lib/account/deletion-request';
+import {
+  finishDeletionRequest,
+  undoScheduledDeletion,
+} from '@/lib/account/deletion-schedule';
+import {
+  ACCOUNT_DELETION_SCHEDULE_FAILED,
+  undoConfirmationCopy,
+} from '@/lib/account/deletion-copy';
+import { formatChicagoDeletionDate } from '@/lib/account/deletion-date';
 import { memberReceiptCleanupPort } from '@/lib/boost/receipt-admin';
 import { cleanupMemberReceiptObjects } from '@/lib/boost/receipt-retention';
 
@@ -128,7 +138,18 @@ export async function sendPasswordResetEmail(
 
 export type DeleteAccountResult =
   | { ok: true; pending?: false }
-  | { ok: true; pending: true }
+  | {
+      ok: true;
+      pending: true;
+      scheduled: true;
+      scheduledFor: string;
+      chicagoDate: string;
+      locked: boolean;
+    }
+  | { ok: false; error: string };
+
+export type KeepAccountResult =
+  | { ok: true; message: string }
   | { ok: false; error: string };
 
 /**
@@ -157,7 +178,21 @@ export async function deleteAccount(): Promise<DeleteAccountResult> {
         rpc: (fn) => (supabase as unknown as OwnDeletionRpc).rpc(fn),
       });
       if (!recorded.ok) return recorded;
-      return { ok: true, pending: true };
+      const finished = await finishDeletionRequest({
+        userId: user.id,
+        deleteNow: false,
+      });
+      if (!finished.ok) return finished;
+      const chicagoDate = formatChicagoDeletionDate(finished.scheduledFor);
+      if (!chicagoDate) return { ok: false, error: ACCOUNT_DELETION_SCHEDULE_FAILED };
+      return {
+        ok: true,
+        pending: true,
+        scheduled: true,
+        scheduledFor: finished.scheduledFor,
+        chicagoDate,
+        locked: finished.locked,
+      };
     }
 
     const { getSupabaseAdmin } = await import('@/lib/supabase-admin');
@@ -175,5 +210,72 @@ export async function deleteAccount(): Promise<DeleteAccountResult> {
   } catch (e) {
     const message = e instanceof Error ? e.message : 'Failed to delete account.';
     return { ok: false, error: message };
+  }
+}
+
+async function sessionUserClient() {
+  const { createClient: createUserClient } = await import('@/lib/supabase/server');
+  const supabase = await createUserClient();
+  const {
+    data: { user },
+    error: userError,
+  } = await supabase.auth.getUser();
+  return { supabase, user, userError };
+}
+
+/** Immediate deletion. Locks at once after Stripe cancel. G16-C removes the data. */
+export async function deleteAccountNow(): Promise<DeleteAccountResult> {
+  if (!deletionRequestsEnabled()) {
+    return { ok: false, error: 'Could not record account deletion.' };
+  }
+  try {
+    const { supabase, user, userError } = await sessionUserClient();
+    if (userError || !user) {
+      return { ok: false, error: 'You must be signed in to delete your account.' };
+    }
+    const marked = await markOwnDeletionDeleteNow({
+      rpc: (fn) => (supabase as unknown as OwnDeletionRpc).rpc(fn),
+    });
+    if (!marked.ok) return marked;
+    const finished = await finishDeletionRequest({ userId: user.id, deleteNow: true });
+    if (!finished.ok) return finished;
+    const chicagoDate = formatChicagoDeletionDate(finished.scheduledFor) ?? '';
+    return {
+      ok: true,
+      pending: true,
+      scheduled: true,
+      scheduledFor: finished.scheduledFor,
+      chicagoDate,
+      locked: true,
+    };
+  } catch {
+    return { ok: false, error: ACCOUNT_DELETION_SCHEDULE_FAILED };
+  }
+}
+
+export async function keepMyAccount(): Promise<KeepAccountResult> {
+  if (!deletionRequestsEnabled()) {
+    return { ok: false, error: 'Could not keep this account.' };
+  }
+  try {
+    const { supabase, user, userError } = await sessionUserClient();
+    if (userError || !user) {
+      return { ok: false, error: 'You must be signed in to keep your account.' };
+    }
+    const undone = await undoScheduledDeletion({
+      userId: user.id,
+      cancelOwn: () =>
+        (supabase as unknown as OwnDeletionRpc).rpc('cancel_own_account_deletion'),
+    });
+    if (!undone.ok) return undone;
+    return {
+      ok: true,
+      message: undoConfirmationCopy({
+        renewalWasOffBefore: undone.renewalWasOffBefore,
+        subscriptionEnded: undone.subscriptionEnded,
+      }),
+    };
+  } catch {
+    return { ok: false, error: 'Could not keep this account.' };
   }
 }

@@ -410,7 +410,9 @@ export async function verifyRedemptionTokenForPartner(
         );
         if (
           progress.reason !== 'deletion_pending' &&
-          (progress.status === 'error' || progress.status === 'skipped')
+          (progress.status === 'error' ||
+            progress.status === 'skipped' ||
+            progress.reason === 'deletion_lookup_unavailable')
         ) {
           reportProgressionLedgerFailure();
         }

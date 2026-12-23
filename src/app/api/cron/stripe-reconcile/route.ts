@@ -10,6 +10,8 @@ import {
 } from '@/lib/stripe-subscription';
 import { getStripe } from '@/lib/stripe';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
+import { deletionRequestsEnabled } from '@/lib/account/deletion-request';
+import { reconcileAccountDeletionStripe } from '@/lib/account/deletion-schedule';
 import type { Json } from '@/types/database.types';
 
 export const dynamic = 'force-dynamic';
@@ -132,6 +134,9 @@ async function reconcilePages(ctx: CronLeaseContext): Promise<void> {
     }
 
     if (!page.has_more || page.data.length === 0) {
+      if (deletionRequestsEnabled()) {
+        await reconcileAccountDeletionStripe({});
+      }
       await ctx.finishClear();
       return;
     }

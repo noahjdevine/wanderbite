@@ -44,6 +44,13 @@ describe('DeleteAccountSection', () => {
     expect(screen.queryByText(ACCOUNT_DELETION_STARTED)).toBeNull();
   });
 
+  it('keeps the flag-off permanent copy on the orphaned profile control', () => {
+    render(<DeleteAccountSection />);
+    expect(
+      screen.getByText('Permanently delete your account and all associated data. This cannot be undone.'),
+    ).toBeTruthy();
+  });
+
   it('signs out through the same path and shows the confirmation when a request was recorded', async () => {
     deleteAccount.mockResolvedValue({ ok: true, pending: true });
     let releaseSignOut: () => void = () => undefined;
