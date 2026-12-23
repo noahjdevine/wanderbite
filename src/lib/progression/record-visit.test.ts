@@ -6,6 +6,7 @@ import {
 } from '@/lib/progression/record-visit';
 
 const REDEMPTION_ID = 'redemption-1';
+const USER_ID = '616a0000-0000-4000-8000-000000000001';
 
 function client(
   impl: ProgressionLedgerClient['rpc'],
@@ -88,6 +89,16 @@ describe('parseVerifiedVisitProgress', () => {
 });
 
 describe('recordVerifiedVisitProgress', () => {
+  it('still records when a user id is passed and deletion requests are off', async () => {
+    delete process.env.G16_DELETION_REQUESTS_ENABLED;
+    const { supabase, rpc } = client(async () => ({ data: inserted, error: null }));
+    await expect(recordVerifiedVisitProgress(supabase, REDEMPTION_ID, USER_ID)).resolves.toEqual({
+      status: 'recorded',
+      counts: { events: 1, milestones: 2, entries: 1 },
+    });
+    expect(rpc).toHaveBeenCalledOnce();
+  });
+
   it('calls the RPC once and returns inserted counts', async () => {
     const { supabase, rpc } = client(async () => ({ data: inserted, error: null }));
     await expect(recordVerifiedVisitProgress(supabase, REDEMPTION_ID)).resolves.toEqual({

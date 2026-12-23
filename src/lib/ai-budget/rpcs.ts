@@ -1,4 +1,5 @@
 import 'server-only';
+import { deletionBlocksNewWork, deletionPendingAiRefusal, isDeletionPendingAiRequest } from '@/lib/account/deletion-request';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 import { AI_BUDGET_RPCS } from '@/lib/ai-budget';
 import type { Json } from '@/types/database.types';
@@ -73,6 +74,9 @@ export async function rpcAiReserve(args: {
   usageUnits: Record<string, number>;
   userId?: string | null;
 }): Promise<AiRequestRpcRow> {
+  if (args.userId && (await deletionBlocksNewWork(args.userId, 'ai-provider'))) {
+    return deletionPendingAiRefusal();
+  }
   const admin = getSupabaseAdmin();
   const { data, error } = await admin.rpc(AI_BUDGET_RPCS.reserve, {
     p_account_tier: args.accountTier,
@@ -172,6 +176,7 @@ export async function rpcAiLoadResultPayload(requestId: string): Promise<{
   result_payload: Json | null;
   status: string;
 } | null> {
+  if (isDeletionPendingAiRequest(requestId)) return null;
   const admin = getSupabaseAdmin();
   const { data, error } = await admin.rpc(AI_BUDGET_RPCS.loadResultPayload, {
     p_request_id: requestId,

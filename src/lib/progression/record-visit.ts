@@ -1,5 +1,7 @@
 import 'server-only';
 
+import { deletionBlocksNewWork } from '@/lib/account/deletion-request';
+
 export type ProgressionLedgerCounts = {
   events: number;
   milestones: number;
@@ -9,6 +11,7 @@ export type ProgressionLedgerCounts = {
 export type RecordVerifiedVisitProgressResult = {
   status: 'recorded' | 'replay' | 'skipped' | 'error';
   counts: ProgressionLedgerCounts;
+  reason?: 'deletion_pending';
 };
 
 type ProgressionLedgerRpcResult = {
@@ -90,7 +93,11 @@ export function parseVerifiedVisitProgress(data: unknown): RecordVerifiedVisitPr
 export async function recordVerifiedVisitProgress(
   supabase: ProgressionLedgerClient,
   redemptionId: string,
+  userId?: string | null,
 ): Promise<RecordVerifiedVisitProgressResult> {
+  if (userId && (await deletionBlocksNewWork(userId, 'progression'))) {
+    return { status: 'skipped', counts: emptyCounts(), reason: 'deletion_pending' };
+  }
   try {
     const { data, error } = await supabase.rpc('record_verified_visit_progress', {
       p_redemption_id: redemptionId,

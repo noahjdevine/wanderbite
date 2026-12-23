@@ -240,6 +240,8 @@ async function main() {
   process.stdout.write('PASS: E08-A2 journal reflection grants, ownership, checks, and unchanged bite_notes.\n');
   process.stdout.write(sql(readFileSync(path.join(root, 'supabase/tests/site-problem-reports.sql'), 'utf8')) + '\n');
   process.stdout.write('PASS: site problem reports are service-role only; members and anon cannot read or change them.\n');
+  process.stdout.write(sql(readFileSync(path.join(root, 'supabase/tests/g16-deletion.sql'), 'utf8')) + '\n');
+  process.stdout.write('PASS: G16-A deletion request RLS, one open row, and user_id survives auth.users removal.\n');
   await runE06B2ActivityMaintenanceDb({ sql });
   process.stdout.write('PASS: E06-B2 cron-path expiry, cadence selection, and flag-off leaves activities untouched.\n');
   process.stdout.write(sql(readFileSync(path.join(root, 'supabase/tests/e02-credit-safe-swaps.sql'), 'utf8')) + '\n');

@@ -1,3 +1,5 @@
+import { Suspense } from 'react';
+import { AccountDeletionNotice } from '@/components/account/account-deletion-notice';
 import { HomeHero } from '@/components/landing/home-hero';
 import { LandingPage } from '@/components/landing/landing-page';
 import { RedirectActiveSubscriber } from '@/components/landing/redirect-active-subscriber';
@@ -19,6 +21,9 @@ export default async function Home() {
 
   return (
     <>
+      <Suspense fallback={null}>
+        <AccountDeletionNotice />
+      </Suspense>
       <RedirectActiveSubscriber />
       <HomeHero catalog={catalog} />
       <LandingPage restaurants={directory.ok ? directory.restaurants : []} />
