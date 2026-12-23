@@ -82,7 +82,6 @@ export function stripeIdempotencyKey(
   action: 'schedule' | 'undo' | 'delete_now' | 'reconcile_off' | 'restore',
   nonce?: string,
 ): string {
-  if (action === 'delete_now') return `g16b:${requestId}:delete_now`;
   return `g16b:${requestId}:${action}:${nonce ?? randomUUID()}`;
 }
 
@@ -416,6 +415,35 @@ async function markRenewalRestoreOnUndo(id: string): Promise<boolean> {
   return data === true;
 }
 
+async function restoreRenewalAfterScheduleFailure(input: {
+  row: OpenDeletionRow;
+  plan: Extract<SchedulePlan, { ok: true }>;
+  stripe: DeletionStripePort;
+}): Promise<void> {
+  if (input.row.renewal_was_off_before === true) return;
+  if (input.plan.stripeAction !== 'cancel_at_period_end' || !input.plan.stripeSubscriptionId) {
+    return;
+  }
+  try {
+    const live = await input.stripe.retrieve(input.plan.stripeSubscriptionId);
+    if (subscriptionEnded(live) || !live || !renewalAlreadyOff(live)) return;
+    const params: { cancel_at_period_end?: boolean; cancel_at?: '' } = {
+      cancel_at_period_end: false,
+    };
+    if (input.row.wanderbite_set_cancel_at === true) params.cancel_at = '';
+    await input.stripe.update(
+      input.plan.stripeSubscriptionId,
+      params,
+      stripeIdempotencyKey(input.row.id, 'restore'),
+    );
+  } catch (err) {
+    console.error('[account-deletion] renewal restore after schedule failure failed', {
+      requestId: input.row.id,
+      message: err instanceof Error ? err.message : 'restore failed',
+    });
+  }
+}
+
 async function restoreRenewalOnStripe(input: {
   row: OpenDeletionRow;
   stripe: DeletionStripePort;
@@ -559,6 +587,9 @@ export async function finishDeletionRequest(input: {
     const message = err instanceof Error ? err.message : 'stripe failed';
     console.error('[account-deletion] Stripe change failed', { requestId: row.id, message });
     await markStripeFailed(row.id, message);
+    if (!deleteNow) {
+      await restoreRenewalAfterScheduleFailure({ row, plan, stripe });
+    }
     if (deleteNow && plan.stripeAction === 'cancel_now' && plan.stripeSubscriptionId) {
       try {
         const again = await stripe.retrieve(plan.stripeSubscriptionId);
@@ -593,6 +624,9 @@ export async function finishDeletionRequest(input: {
   if (deleteNow) await finishDeleteNowAttempt(row.id);
   if (!confirmed) {
     console.error('[account-deletion] confirmation write failed', { requestId: row.id });
+    if (!deleteNow) {
+      await restoreRenewalAfterScheduleFailure({ row, plan, stripe });
+    }
     return { ok: false, error: ACCOUNT_DELETION_SCHEDULE_FAILED };
   }
 
@@ -798,12 +832,8 @@ export async function reconcileAccountDeletionStripe(input: {
         row = after;
       }
       if (!row.confirmed_at || row.stripe_sync === 'unconfirmed' || row.stripe_sync === 'failed') {
-        await finishDeletionRequest({
-          userId: row.user_id,
-          deleteNow: false,
-          stripe,
-          now,
-        });
+        // A failed or unfinished Delete account press must not be scheduled
+        // later. The member has to press again.
         continue;
       }
       if (

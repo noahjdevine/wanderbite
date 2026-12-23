@@ -1170,4 +1170,84 @@ describe('G16-B second repair regressions', () => {
     );
     expect(current.delete_now_requested_at).toBe(NOW.toISOString());
   });
+
+  it('does not schedule a failed Delete account press on reconcile', async () => {
+    process.env.G16_DELETION_REQUESTS_ENABLED = 'true';
+    rpcWithSnapshot((fn) => {
+      if (fn === 'read_account_deletion_for_user') {
+        return { data: [row({ stripe_sync: 'failed' })], error: null };
+      }
+      if (fn === 'read_owed_account_deletion_renewal_restore') return { data: [], error: null };
+      return { data: true, error: null };
+    });
+    maybeSingle.mockResolvedValue({ data: { stripe_subscription_id: 'sub_1' }, error: null });
+    const stripe = fakeStripe(sub());
+    await reconcileAccountDeletionStripe({ stripe, now: NOW, userId: USER });
+    expect(stripe.updates).toHaveLength(0);
+    expect(rpc.mock.calls.some((call) => call[0] === 'confirm_account_deletion_schedule')).toBe(
+      false,
+    );
+  });
+});
+
+describe('G16-C leftover repairs', () => {
+  it('restores renewal after a regular Delete account Stripe failure', async () => {
+    rpcWithSnapshot((fn) => {
+      if (fn === 'read_account_deletion_for_user') return { data: [row()], error: null };
+      if (fn === 'mark_account_deletion_stripe_failed') return { data: true, error: null };
+      return { data: true, error: null };
+    });
+    maybeSingle.mockResolvedValue({ data: { stripe_subscription_id: 'sub_1' }, error: null });
+    const stripe = fakeStripe(sub());
+    let renewalOff = false;
+    stripe.update = async (id, params, key) => {
+      stripe.updates.push({ id, params, key });
+      if ((params as { cancel_at_period_end?: boolean }).cancel_at_period_end === true) {
+        renewalOff = true;
+        throw new Error('stripe down');
+      }
+      renewalOff = false;
+      return sub({ cancel_at_period_end: false });
+    };
+    stripe.retrieve = async () => sub({ cancel_at_period_end: renewalOff });
+    await expect(
+      finishDeletionRequest({ userId: USER, deleteNow: false, stripe, now: NOW }),
+    ).resolves.toEqual({ ok: false, error: ACCOUNT_DELETION_SCHEDULE_FAILED });
+    expect(
+      stripe.updates.some(
+        (item) => (item.params as { cancel_at_period_end?: boolean }).cancel_at_period_end === false,
+      ),
+    ).toBe(true);
+  });
+
+  it('uses a new Delete now idempotency key on each cancel attempt', async () => {
+    const keys: string[] = [];
+    rpcWithSnapshot((fn) => {
+      if (fn === 'read_account_deletion_for_user') {
+        return {
+          data: [
+            row({
+              confirmed_at: NOW.toISOString(),
+              scheduled_for: '2027-01-15T03:00:00.000Z',
+              mode: 'period_end',
+              stripe_subscription_id: 'sub_1',
+              stripe_sync: 'synced',
+            }),
+          ],
+          error: null,
+        };
+      }
+      return { data: true, error: null };
+    });
+    const stripe = fakeStripe(sub({ cancel_at_period_end: true }));
+    stripe.cancel = async (_id, key) => {
+      keys.push(key);
+      throw new Error('stripe down');
+    };
+    await finishDeletionRequest({ userId: USER, deleteNow: true, stripe, now: NOW });
+    await finishDeletionRequest({ userId: USER, deleteNow: true, stripe, now: NOW });
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).not.toBe(keys[1]);
+    expect(keys[0]?.startsWith(`g16b:${REQUEST}:delete_now:`)).toBe(true);
+  });
 });
