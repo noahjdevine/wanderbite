@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { deletionBlocksNewWork } from '@/lib/account/deletion-request';
+import { deletionWorkDecision } from '@/lib/account/deletion-request';
 import { verifyCronAuth } from '@/lib/cron-auth';
 import { runLeasedCron, type CronLeaseContext } from '@/lib/cron-runs';
 import { chicagoMonthStart, issueItemStatus } from '@/lib/cron-period';
@@ -87,8 +87,14 @@ async function issuePending(ctx: CronLeaseContext): Promise<void> {
       if (!(await ctx.renew())) return;
       try {
         if ((await readWorkflowVersion(item.itemKey)) === 'credits') {
-          if (await deletionBlocksNewWork(item.itemKey, 'credit-issue')) {
+          const deletion = await deletionWorkDecision(item.itemKey, 'credit-issue');
+          if (deletion === 'pending') {
             const recorded = await ctx.record(item.itemKey, 'skipped', 'deletion_pending');
+            if (!recorded) return;
+            continue;
+          }
+          if (deletion === 'unavailable') {
+            const recorded = await ctx.record(item.itemKey, 'failed', 'deletion_lookup_unavailable');
             if (!recorded) return;
             continue;
           }

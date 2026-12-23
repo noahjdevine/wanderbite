@@ -43,7 +43,15 @@ let skipCount = 0;
 
 function noteSkip(scope: string, userId: string): void {
   skipCount += 1;
-  console.warn('[account-deletion] skip', { scope, userId, count: skipCount });
+  console.warn('[account-deletion] skip', { scope, userId, count: skipCount, reason: 'deletion_pending' });
+}
+
+function noteLookupUnavailable(scope: string, userId: string): void {
+  console.warn('[account-deletion] lookup unavailable', {
+    scope,
+    userId,
+    reason: 'deletion_lookup_unavailable',
+  });
 }
 
 /** Test hook. Production reads the same counter the skip log prints. */
@@ -94,14 +102,23 @@ export async function isDeletionPending(userId: string): Promise<boolean> {
 }
 
 /**
- * Stops new work for an open request. A lookup error while the flag is on
- * also stops that member so the job records a skip instead of failing.
+ * Credit, rollover, and assignment callers use this three-way result.
+ * Only `pending` is a confirmed open request. `unavailable` is a lookup error.
+ */
+export async function deletionWorkDecision(userId: string, scope: string): Promise<DeletionGate> {
+  const gate = await deletionGate(userId);
+  if (gate === 'pending') noteSkip(scope, userId);
+  if (gate === 'unavailable') noteLookupUnavailable(scope, userId);
+  return gate;
+}
+
+/**
+ * Stops provider work for an open request or a lookup error.
+ * Credit and assignment jobs must use `deletionWorkDecision` instead, so a
+ * lookup error is recorded as a failure and not as `deletion_pending`.
  */
 export async function deletionBlocksNewWork(userId: string, scope: string): Promise<boolean> {
-  const gate = await deletionGate(userId);
-  if (gate === 'clear') return false;
-  noteSkip(scope, userId);
-  return true;
+  return (await deletionWorkDecision(userId, scope)) !== 'clear';
 }
 
 export function deletionPendingAiRefusal(): {

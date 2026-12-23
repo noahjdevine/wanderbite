@@ -4,7 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { chicagoMonthStart, dailyRunKey, issueItemStatus } from '@/lib/cron-period';
 import type { Json } from '@/types/database.types';
 
-const blocks = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => false));
+const decision = vi.hoisted(() =>
+  vi.fn(async (..._args: unknown[]): Promise<'clear' | 'pending' | 'unavailable'> => 'clear'),
+);
 
 vi.mock('@/lib/account/deletion-request', async () => {
   const actual = await vi.importActual<typeof import('@/lib/account/deletion-request')>(
@@ -12,7 +14,9 @@ vi.mock('@/lib/account/deletion-request', async () => {
   );
   return {
     ...actual,
-    deletionBlocksNewWork: (userId: string, scope: string) => blocks(userId, scope),
+    deletionWorkDecision: (userId: string, scope: string) => decision(userId, scope),
+    deletionBlocksNewWork: async (userId: string, scope: string) =>
+      (await decision(userId, scope)) !== 'clear',
   };
 });
 
@@ -110,8 +114,8 @@ function rolloverLease(): RolloverLease & {
 }
 
 beforeEach(() => {
-  blocks.mockReset();
-  blocks.mockResolvedValue(false);
+  decision.mockReset();
+  decision.mockResolvedValue('clear');
 });
 
 describe('deletion guards on Chicago-month credit paths', () => {
@@ -122,7 +126,7 @@ describe('deletion guards on Chicago-month credit paths', () => {
   });
 
   it('skips a pending member and still issues the other', async () => {
-    blocks.mockImplementation(async (...args: unknown[]) => args[0] === USER);
+    decision.mockImplementation(async (...args: unknown[]) => (args[0] === USER ? 'pending' : 'clear'));
     const issued: string[] = [];
     const lease = creditLease();
     await issueCreditCatchup({
@@ -140,6 +144,28 @@ describe('deletion guards on Chicago-month credit paths', () => {
     expect(lease.items.get(OTHER)?.status).toBe('succeeded');
     expect(lease.finished).toBe(true);
     expect(lease.failed).toBeNull();
+  });
+
+  it('records a credit-issue lookup error as failed, not skipped', async () => {
+    decision.mockResolvedValue('unavailable');
+    const issued: string[] = [];
+    const lease = creditLease();
+    await issueCreditCatchup({
+      now: NOW,
+      runKey: dailyRunKey(CREDIT_CATCHUP_JOB, NOW),
+      listProfiles: async (query) => (query.afterId == null ? [{ id: USER }] : []),
+      issuePeriodCredits: async (userId) => {
+        issued.push(userId);
+        return 'created';
+      },
+      lease,
+    });
+    expect(issued).toEqual([]);
+    expect(lease.items.get(USER)).toEqual({
+      status: 'failed',
+      error: 'deletion_lookup_unavailable',
+    });
+    expect(lease.finished).toBe(true);
   });
 
   it('issues both members when neither deletion is pending', async () => {
@@ -163,7 +189,7 @@ describe('deletion guards on Chicago-month credit paths', () => {
   });
 
   it('skips rollover for a pending member and still rolls the other', async () => {
-    blocks.mockImplementation(async (...args: unknown[]) => args[0] === USER);
+    decision.mockImplementation(async (...args: unknown[]) => (args[0] === USER ? 'pending' : 'clear'));
     const rolled: string[] = [];
     const lease = rolloverLease();
     await rolloverCredits({
@@ -183,28 +209,62 @@ describe('deletion guards on Chicago-month credit paths', () => {
     expect(lease.finished).toBe(true);
     expect(lease.failed).toBeNull();
   });
+
+  it('records a rollover lookup error as failed, not skipped', async () => {
+    decision.mockResolvedValue('unavailable');
+    const rolled: string[] = [];
+    const lease = rolloverLease();
+    await rolloverCredits({
+      now: NOW,
+      runKey: dailyRunKey(ROLLOVER_JOB, NOW),
+      listProfiles: async (query) => (query.afterId == null ? [{ id: USER }] : []),
+      rolloverUser: async (userId) => {
+        rolled.push(userId);
+        return { outcome: 'rolled', exceptionInserted: false };
+      },
+      notifyOperator: async () => undefined,
+      lease,
+    });
+    expect(rolled).toEqual([]);
+    expect(lease.items.get(USER)).toEqual({
+      status: 'failed',
+      error: 'deletion_lookup_unavailable',
+    });
+    expect(lease.finished).toBe(true);
+  });
 });
 
 describe('assignment and provider guards', () => {
   it('returns before assignment when deletion is pending', async () => {
-    blocks.mockResolvedValue(true);
+    decision.mockResolvedValue('pending');
     const assigned = await generateMonthlyChallengeForUser(USER);
     const revealed = await revealMonthlyChallengeForUser(USER, { summary: 'note' });
     expect(assigned).toMatchObject({ ok: false, reason: 'deletion_pending' });
     expect(revealed).toMatchObject({ ok: false, reason: 'deletion_pending' });
-    expect(blocks).toHaveBeenCalledWith(USER, 'challenge-assignment');
-    expect(blocks).toHaveBeenCalledWith(USER, 'challenge-reveal');
+    expect(decision).toHaveBeenCalledWith(USER, 'challenge-assignment');
+    expect(decision).toHaveBeenCalledWith(USER, 'challenge-reveal');
+  });
+
+  it('returns a failed assignment reason when the deletion lookup is unavailable', async () => {
+    decision.mockResolvedValue('unavailable');
+    const assigned = await generateMonthlyChallengeForUser(USER);
+    const revealed = await revealMonthlyChallengeForUser(USER, { summary: 'note' });
+    expect(assigned).toMatchObject({ ok: false, reason: 'deletion_lookup_unavailable' });
+    expect(revealed).toMatchObject({ ok: false, reason: 'deletion_lookup_unavailable' });
+    expect(issueItemStatus(assigned)).toBe('failed');
   });
 
   it('does not use the deletion reason when the member is clear', async () => {
-    blocks.mockResolvedValue(false);
+    decision.mockResolvedValue('clear');
     const assigned = await generateMonthlyChallengeForUser(USER);
     expect(assigned.ok).toBe(false);
     if (!assigned.ok) expect(assigned.reason).not.toBe('deletion_pending');
   });
 
   it('refuses an AI reserve for a pending member and does not load that sentinel', async () => {
-    blocks.mockImplementation(async (...args: unknown[]) => args[1] === 'ai-provider');
+    decision.mockImplementation(async (...args: unknown[]) =>
+      args[1] === 'ai-provider' ? 'pending' : 'clear',
+    );
     const reserved = await rpcAiReserve({
       accountTier: 'paid',
       configVersionId: 'config',
@@ -225,7 +285,7 @@ describe('assignment and provider guards', () => {
   });
 
   it('does not refuse a guest reserve as a member deletion', async () => {
-    blocks.mockResolvedValue(true);
+    decision.mockResolvedValue('pending');
     await expect(
       rpcAiReserve({
         accountTier: 'guest',
@@ -239,7 +299,7 @@ describe('assignment and provider guards', () => {
         userId: null,
       }),
     ).rejects.toThrow(/SUPABASE/);
-    expect(blocks).not.toHaveBeenCalled();
+    expect(decision).not.toHaveBeenCalled();
   });
 
   it('skips the progression ledger for a pending member and still records otherwise', async () => {
@@ -247,7 +307,7 @@ describe('assignment and provider guards', () => {
       data: { events: [{ id: 'e' }], milestones: [], entries: [] },
       error: null,
     }));
-    blocks.mockResolvedValue(true);
+    decision.mockResolvedValue('pending');
     await expect(recordVerifiedVisitProgress({ rpc }, 'redemption-1', USER)).resolves.toEqual({
       status: 'skipped',
       counts: { events: 0, milestones: 0, entries: 0 },
@@ -255,7 +315,7 @@ describe('assignment and provider guards', () => {
     });
     expect(rpc).not.toHaveBeenCalled();
 
-    blocks.mockResolvedValue(false);
+    decision.mockResolvedValue('clear');
     await expect(recordVerifiedVisitProgress({ rpc }, 'redemption-1', USER)).resolves.toMatchObject({
       status: 'recorded',
     });
@@ -271,7 +331,8 @@ describe('guard wiring', () => {
     );
     const scan = readFileSync(path.join(ROOT, 'src/app/actions/partner-bill-scan.ts'), 'utf8');
     const middleware = readFileSync(path.join(ROOT, 'src/lib/supabase/middleware.ts'), 'utf8');
-    expect(route.indexOf('deletionBlocksNewWork')).toBeLessThan(route.indexOf("rpc('issue_period_credits'"));
+    expect(route.indexOf('deletionWorkDecision')).toBeLessThan(route.indexOf("rpc('issue_period_credits'"));
+    expect(route).toContain("ctx.record(item.itemKey, 'failed', 'deletion_lookup_unavailable')");
     expect(scan.indexOf('deletionBlocksNewWork')).toBeLessThan(scan.indexOf('readAzurePrebuiltReceipt'));
     expect(middleware).toContain('isPublicPath(pathname) && !hasSessionCookie');
     expect(middleware).not.toContain('deletionBlocksNewWork');

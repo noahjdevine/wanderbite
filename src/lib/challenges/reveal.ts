@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { deletionBlocksNewWork } from '@/lib/account/deletion-request';
+import { deletionWorkDecision } from '@/lib/account/deletion-request';
 import { pickDistinctRestaurants } from '@/lib/challenges/distance-pool';
 import {
   loadMonthlyChallengePool,
@@ -207,8 +207,16 @@ export async function revealMonthlyChallengeForUser(
   userId: string,
   briefInput: RevealBriefInput,
 ): Promise<RevealChallengeResult> {
-  if (await deletionBlocksNewWork(userId, 'challenge-reveal')) {
+  const deletion = await deletionWorkDecision(userId, 'challenge-reveal');
+  if (deletion === 'pending') {
     return { ok: false, error: 'Account deletion is pending.', reason: 'deletion_pending' };
+  }
+  if (deletion === 'unavailable') {
+    return {
+      ok: false,
+      error: 'Account deletion lookup is unavailable.',
+      reason: 'deletion_lookup_unavailable',
+    };
   }
   const brief = normalizeRevealBrief(briefInput);
   try {

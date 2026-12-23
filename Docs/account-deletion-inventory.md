@@ -106,15 +106,15 @@ E06 activity and personal nearby notes (`20261104060000` through `20261124040154
 
 ## What creates credits, assignments, or provider work
 
-Guarded when `G16_DELETION_REQUESTS_ENABLED` is exactly `true`. A pending, in-progress, or failed request skips that member. The job records `skipped` / a denial and continues. Flag off does not query.
+Guarded when `G16_DELETION_REQUESTS_ENABLED` is exactly `true`. A pending, in-progress, or failed request skips that member and the job records `skipped` with `deletion_pending`. A lookup error on credit issue, rollover, or assignment is recorded as `failed` with `deletion_lookup_unavailable`, not as a skip. AI reserve and Azure bill scan still refuse when the lookup is unavailable. Flag off does not query.
 
 | Entry | What it does | Guard |
 | --- | --- | --- |
-| `issueCreditCatchup` (`/api/cron/issue-credit-catchup`) | Issues the Chicago month's credits. | Skip before `issue_period_credits`. |
-| `/api/cron/issue-version-bound-challenges` | Same credit RPC for `workflow_version = credits`, otherwise assignment. | Skip before the credit RPC. Assignment goes through `generateMonthlyChallengeForUser`. |
-| `generateMonthlyChallengeForUser` | Assignment. Called by the monthly cron, the version-bound cron, and `generateMonthlyChallenge`. | Returns `deletion_pending`, which `issueItemStatus` counts as skipped. |
-| `revealMonthlyChallengeForUser` | Assignment, and AI ranking when that flag is on. | Returns before the pool and before the model. |
-| `rolloverCredits` (`/api/cron/rollover-credits`) | Rolls credits. Does not assign. | Skip before `rolloverUser`. |
+| `issueCreditCatchup` (`/api/cron/issue-credit-catchup`) | Issues the Chicago month's credits. | Confirmed open request: `skipped` / `deletion_pending`. Lookup error: `failed` / `deletion_lookup_unavailable`. Neither calls `issue_period_credits`. |
+| `/api/cron/issue-version-bound-challenges` | Same credit RPC for `workflow_version = credits`, otherwise assignment. | Same two outcomes before the credit RPC. Assignment goes through `generateMonthlyChallengeForUser`. |
+| `generateMonthlyChallengeForUser` | Assignment. Called by the monthly cron, the version-bound cron, and `generateMonthlyChallenge`. | Returns `deletion_pending` (skipped) or `deletion_lookup_unavailable` (failed). |
+| `revealMonthlyChallengeForUser` | Assignment, and AI ranking when that flag is on. | Returns before the pool and before the model, with the same two reasons. |
+| `rolloverCredits` (`/api/cron/rollover-credits`) | Rolls credits. Does not assign. | Same two outcomes before `rolloverUser`. |
 | `rpcAiReserve` | The reserve before Anthropic or OpenAI. Callers: Discover (`src/lib/discover/turn.ts`), recipe Q&A, reveal ranking (`src/lib/challenges/ai-rank.ts`), voice transcription (`src/app/api/roulette/transcribe/route.ts`). | Returns `acquired: false` and does not insert `ai_requests`. Guests (`userId` null) are not treated as a member deletion. |
 | `readAzurePrebuiltReceipt` via `partner-bill-scan` | Azure Document Intelligence for that arrival's member. | The Azure call is skipped. The manual proposal path is unchanged. |
 | `recordVerifiedVisitProgress` | The one E09 write this slice touches. | Returns `skipped` with `reason: deletion_pending` and does not call the ledger. Partner verify does not report that as a ledger failure. |

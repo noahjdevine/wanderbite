@@ -24,6 +24,25 @@ begin
     raise exception 'FAIL: deletion request has a foreign key';
   end if;
 
+  if exists (
+    select 1
+    from pg_policies
+    where schemaname = 'public'
+      and tablename = 'account_deletion_requests'
+      and policyname = 'account_deletion_requests_insert_own_pending'
+  ) then
+    raise exception 'FAIL: unused insert policy remains';
+  end if;
+  if not exists (
+    select 1
+    from pg_policies
+    where schemaname = 'public'
+      and tablename = 'account_deletion_requests'
+      and policyname = 'account_deletion_requests_select_own_pending'
+  ) then
+    raise exception 'FAIL: own pending select policy missing';
+  end if;
+
   if not has_table_privilege('authenticated', 'public.account_deletion_requests', 'SELECT')
      or has_table_privilege('authenticated', 'public.account_deletion_requests', 'INSERT')
      or has_table_privilege('authenticated', 'public.account_deletion_requests', 'UPDATE')

@@ -9,6 +9,7 @@ vi.mock('@/lib/supabase-admin', () => ({
 import {
   DELETION_PENDING_AI_REQUEST_ID,
   deletionBlocksNewWork,
+  deletionWorkDecision,
   deletionGate,
   deletionPendingAiRefusal,
   deletionRequestsEnabled,
@@ -72,7 +73,12 @@ describe('deletionBlocksNewWork', () => {
     expect(deletionSkipCount()).toBe(2);
     expect(warn).toHaveBeenCalledWith(
       '[account-deletion] skip',
-      expect.objectContaining({ scope: 'credit-issue', userId: USER, count: 2 }),
+      expect.objectContaining({
+        scope: 'credit-issue',
+        userId: USER,
+        count: 2,
+        reason: 'deletion_pending',
+      }),
     );
     warn.mockRestore();
   });
@@ -84,12 +90,22 @@ describe('deletionBlocksNewWork', () => {
     expect(deletionSkipCount()).toBe(0);
   });
 
-  it('skips when the lookup fails and the flag is on', async () => {
+  it('refuses provider work when the lookup fails, and logs that apart from a skip', async () => {
     process.env.G16_DELETION_REQUESTS_ENABLED = 'true';
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     rpc.mockResolvedValue({ data: null, error: { message: 'down' } });
+    await expect(deletionWorkDecision(USER, 'credit-issue')).resolves.toBe('unavailable');
     await expect(deletionBlocksNewWork(USER, 'ai-provider')).resolves.toBe(true);
-    expect(deletionSkipCount()).toBe(1);
+    expect(deletionSkipCount()).toBe(0);
+    expect(warn).toHaveBeenCalledWith(
+      '[account-deletion] lookup unavailable',
+      expect.objectContaining({
+        scope: 'credit-issue',
+        userId: USER,
+        reason: 'deletion_lookup_unavailable',
+      }),
+    );
+    warn.mockRestore();
   });
 });
 

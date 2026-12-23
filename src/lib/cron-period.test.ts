@@ -59,6 +59,7 @@ describe('G17-E item outcomes', () => {
     expect(issueItemStatus({ ok: false, reason: 'ineligible_address' })).toBe('skipped');
     expect(issueItemStatus({ ok: false, reason: 'invalid_distance_preference' })).toBe('skipped');
     expect(issueItemStatus({ ok: false, reason: 'deletion_pending' })).toBe('skipped');
+    expect(issueItemStatus({ ok: false, reason: 'deletion_lookup_unavailable' })).toBe('failed');
     expect(issueItemStatus({ ok: false, reason: 'incomplete_cycle' })).toBe('failed');
     expect(issueItemStatus({ ok: false, reason: 'load_failed' })).toBe('failed');
   });

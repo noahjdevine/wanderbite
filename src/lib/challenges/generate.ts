@@ -23,7 +23,7 @@ import {
   type VersionCapacityFields,
 } from '@/lib/offers/version-capacity';
 import type { Json } from '@/types/database.types';
-import { deletionBlocksNewWork } from '@/lib/account/deletion-request';
+import { deletionWorkDecision } from '@/lib/account/deletion-request';
 import { varietyCycleMonthLowerBound } from '@/lib/challenges/restaurant-safety';
 import { firstRpcRow } from '@/lib/challenges/rpc';
 import { requireLaunchMarketId } from '@/lib/launch-market-server';
@@ -183,7 +183,8 @@ export type GenerateFailureReason =
   | 'capacity_full'
   | 'credits_pending'
   | 'monthly_reveal'
-  | 'deletion_pending';
+  | 'deletion_pending'
+  | 'deletion_lookup_unavailable';
 
 export type GenerateChallengeResult =
   | { ok: true; data: GeneratedChallenge }
@@ -745,8 +746,12 @@ export async function generateMonthlyChallengeForUser(
   userId: string,
   options?: { excludeVersionBound?: boolean }
 ): Promise<GenerateChallengeResult> {
-  if (await deletionBlocksNewWork(userId, 'challenge-assignment')) {
+  const deletion = await deletionWorkDecision(userId, 'challenge-assignment');
+  if (deletion === 'pending') {
     return fail('deletion_pending', 'Account deletion is pending.');
+  }
+  if (deletion === 'unavailable') {
+    return fail('deletion_lookup_unavailable', 'Account deletion lookup is unavailable.');
   }
   try {
     const pool = await loadMonthlyChallengePool(userId, options);

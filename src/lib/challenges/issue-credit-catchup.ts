@@ -1,4 +1,4 @@
-import { deletionBlocksNewWork } from '@/lib/account/deletion-request';
+import { deletionWorkDecision } from '@/lib/account/deletion-request';
 import { chicagoMonthStart, dailyRunKey } from '@/lib/cron-period';
 import type { Json } from '@/types/database.types';
 
@@ -123,12 +123,23 @@ async function issuePending(
     for (const item of pending) {
       if (!(await input.lease.guardPeriod())) return;
       if (!(await input.lease.renew())) return;
-      if (await deletionBlocksNewWork(item.itemKey, 'credit-issue')) {
+      const deletion = await deletionWorkDecision(item.itemKey, 'credit-issue');
+      if (deletion === 'pending') {
         const recorded = await input.lease.record(
           item.itemKey,
           'skipped',
           'deletion_pending',
           { outcome: 'deletion_pending' },
+        );
+        if (!recorded) return;
+        continue;
+      }
+      if (deletion === 'unavailable') {
+        const recorded = await input.lease.record(
+          item.itemKey,
+          'failed',
+          'deletion_lookup_unavailable',
+          { outcome: 'deletion_lookup_unavailable' },
         );
         if (!recorded) return;
         continue;

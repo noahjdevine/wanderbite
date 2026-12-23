@@ -4,7 +4,8 @@
 -- user_id is not a foreign key. The row has to survive removal of auth.users.
 -- One open request per user: pending, in_progress, or failed.
 -- completed and cancelled are closed and do not block a later request.
--- Members insert and read only their own pending row. No member update or delete.
+-- Members read only their own pending row. They have no insert grant.
+-- request_account_deletion() is the only member write path. No member update or delete.
 -- service_role does the rest. G16_DELETION_REQUESTS_ENABLED stays unset here.
 
 set local lock_timeout = '5s';
@@ -53,20 +54,6 @@ create policy account_deletion_requests_select_own_pending
   using (
     user_id = (select auth.uid())
     and status = 'pending'
-    and (select auth.jwt() ->> 'is_anonymous') is distinct from 'true'
-  );
-
-create policy account_deletion_requests_insert_own_pending
-  on public.account_deletion_requests
-  for insert
-  to authenticated
-  with check (
-    user_id = (select auth.uid())
-    and status = 'pending'
-    and attempts = 0
-    and last_step is null
-    and last_error is null
-    and completed_at is null
     and (select auth.jwt() ->> 'is_anonymous') is distinct from 'true'
   );
 
