@@ -2,121 +2,94 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Loader2 } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
-import { Button } from '@/components/ui/button';
+import { getCheckoutSuccessStatus } from '@/app/actions/checkout-success';
+import { CheckoutSuccessView } from '@/components/checkout/checkout-success-view';
+import {
+  CHECKOUT_SUCCESS_POLL_LIMIT_MS,
+  CHECKOUT_SUCCESS_POLL_MS,
+  checkoutSuccessSignInPath,
+  shouldPollCheckoutSuccess,
+  type CheckoutSuccessPublicState,
+  type CheckoutSuccessState,
+} from '@/lib/checkout-success';
 
-const POLL_MS = 2000;
-const TIMEOUT_MS = 30_000;
+type CheckoutSuccessClientProps = {
+  sessionId: string | null;
+};
 
-export function CheckoutSuccessClient() {
+export function CheckoutSuccessClient({ sessionId }: CheckoutSuccessClientProps) {
   const router = useRouter();
-  const [phase, setPhase] = useState<'polling' | 'timeout'>('polling');
-  const startRef = useRef<number>(0);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [state, setState] = useState<CheckoutSuccessState>('checking');
+  const [attempt, setAttempt] = useState(0);
+  const [checkingStopped, setCheckingStopped] = useState(false);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inFlightRef = useRef(false);
 
-  const clearPoll = useCallback(() => {
-    if (intervalRef.current !== null) {
-      clearInterval(intervalRef.current);
-      intervalRef.current = null;
+  const clearTimer = useCallback(() => {
+    if (timeoutRef.current !== null) {
+      clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
     }
   }, []);
 
-  const checkStatus = useCallback(async (): Promise<boolean> => {
-    const supabase = createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) {
-      clearPoll();
-      router.replace('/signin?redirectTo=/checkout/success');
-      return true;
-    }
-
-    const { data, error } = await supabase
-      .from('user_profiles')
-      .select('subscription_status')
-      .eq('id', user.id)
-      .maybeSingle();
-
-    if (error) {
-      console.error('checkout success poll:', error.message);
-      return false;
-    }
-
-    const status = (data as { subscription_status: string | null } | null)?.subscription_status ?? null;
-    if (status === 'active') {
-      clearPoll();
-      router.replace('/challenges?checkout=success');
-      return true;
-    }
-    return false;
-  }, [router, clearPoll]);
+  const handleTryAgain = useCallback(() => {
+    setState('checking');
+    setCheckingStopped(false);
+    setAttempt((value) => value + 1);
+  }, []);
 
   useEffect(() => {
-    startRef.current = Date.now();
+    let cancelled = false;
+    const startedAt = Date.now();
+    inFlightRef.current = false;
 
-    const tick = async () => {
-      const elapsed = Date.now() - startRef.current;
-      if (elapsed >= TIMEOUT_MS) {
-        clearPoll();
-        setPhase('timeout');
+    const applyState = (next: CheckoutSuccessPublicState) => {
+      if (cancelled) return;
+      if (next === 'signed_out') {
+        router.replace(checkoutSuccessSignInPath(sessionId));
         return;
       }
-      await checkStatus();
+      setState(next);
+    };
+
+    const tick = async () => {
+      if (cancelled || inFlightRef.current) return;
+      inFlightRef.current = true;
+      let next: CheckoutSuccessPublicState = 'unavailable';
+      try {
+        const result = await getCheckoutSuccessStatus(sessionId);
+        next = result.state;
+      } catch {
+        next = 'unavailable';
+      } finally {
+        inFlightRef.current = false;
+      }
+      if (cancelled) return;
+      applyState(next);
+      if (next === 'signed_out' || !shouldPollCheckoutSuccess(next)) return;
+      const elapsed = Date.now() - startedAt;
+      if (elapsed >= CHECKOUT_SUCCESS_POLL_LIMIT_MS) {
+        setCheckingStopped(true);
+        return;
+      }
+      timeoutRef.current = setTimeout(() => {
+        void tick();
+      }, CHECKOUT_SUCCESS_POLL_MS);
     };
 
     void tick();
-    intervalRef.current = setInterval(() => void tick(), POLL_MS);
 
-    return () => clearPoll();
-  }, [checkStatus, clearPoll]);
-
-  async function handleTryAgain() {
-    startRef.current = Date.now();
-    setPhase('polling');
-    clearPoll();
-
-    const tick = async () => {
-      const elapsed = Date.now() - startRef.current;
-      if (elapsed >= TIMEOUT_MS) {
-        clearPoll();
-        setPhase('timeout');
-        return;
-      }
-      await checkStatus();
+    return () => {
+      cancelled = true;
+      clearTimer();
     };
-
-    await tick();
-    intervalRef.current = setInterval(() => void tick(), POLL_MS);
-  }
-
-  if (phase === 'timeout') {
-    return (
-      <main className="mx-auto flex min-h-[60vh] max-w-lg flex-col items-center justify-center px-4 pb-16 pt-10 text-center">
-        <p className="text-lg font-semibold tracking-tight text-foreground">Taking longer than we hoped</p>
-        <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-          Your payment went through — we&apos;re still syncing your Club access. If this keeps happening, reach out at{' '}
-          <a href="mailto:support@wanderbite.co" className="font-medium text-primary underline-offset-2 hover:underline">
-            support@wanderbite.co
-          </a>
-          .
-        </p>
-        <Button type="button" className="mt-8" onClick={() => void handleTryAgain()}>
-          Try again
-        </Button>
-      </main>
-    );
-  }
+  }, [attempt, clearTimer, router, sessionId]);
 
   return (
-    <main className="mx-auto flex min-h-[60vh] max-w-lg flex-col items-center justify-center px-4 pb-16 pt-10 text-center">
-      <Loader2 className="size-10 animate-spin text-primary" aria-hidden />
-      <h1 className="mt-8 text-2xl font-bold tracking-tight text-foreground">Setting up your first challenge…</h1>
-      <p className="mt-3 text-muted-foreground">
-        Hang tight — we&apos;re flipping the switch on your membership. This usually takes a few seconds.
-      </p>
-      <p className="mt-6 text-xs text-muted-foreground">Still working… thanks for your patience.</p>
-    </main>
+    <CheckoutSuccessView
+      state={state}
+      onTryAgain={handleTryAgain}
+      checkingStopped={checkingStopped}
+    />
   );
 }

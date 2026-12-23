@@ -1,5 +1,7 @@
 import { notFound } from 'next/navigation';
 import { isComponentGalleryEnabled } from '@/lib/dev/component-gallery';
+import { CheckoutSuccessPreview } from './checkout-success-preview';
+import type { CheckoutSuccessState } from '@/lib/checkout-success';
 import { JournalPreview, MapPreview, PassportPreview } from './passport-preview';
 import { ProgressPreview } from './progress-preview';
 import { RestaurantsPreview } from './restaurants-preview';
@@ -28,6 +30,22 @@ export default async function DevScreensPage({
   if (params.screen === 'restaurants') {
     const state = params.state === 'empty' || params.state === 'error' ? params.state : 'ready';
     return <RestaurantsPreview state={state} />;
+  }
+  if (params.screen === 'checkout-success') {
+    const allowed: CheckoutSuccessState[] = [
+      'checking',
+      'active',
+      'payment_received',
+      'checkout_complete',
+      'processing',
+      'not_found',
+      'not_active',
+      'unavailable',
+    ];
+    const state = allowed.includes(params.state as CheckoutSuccessState)
+      ? (params.state as CheckoutSuccessState)
+      : 'checking';
+    return <CheckoutSuccessPreview state={state} />;
   }
   const screen = params.screen === 'redeem' ? 'redeem' : 'challenges';
   return <ScreenPreview screen={screen} />;
