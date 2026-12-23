@@ -32,6 +32,9 @@ describe('sanitizeReportPagePath', () => {
     expect(sanitizeReportPagePath('/challenges?code=secret&checkout=success')).toBe(
       '/challenges?checkout=success',
     );
+    expect(sanitizeReportPagePath('/checkout/success?session_id=cs_test_secret')).toBe(
+      '/checkout/success',
+    );
   });
 
   it('drops absolute URLs, protocol-relative URLs, and javascript', () => {

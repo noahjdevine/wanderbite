@@ -85,7 +85,7 @@ export async function createCheckoutSession(
     const session = await getStripe().checkout.sessions.create({
       mode: 'subscription',
       line_items: [{ price: priceId, quantity: 1 }],
-      success_url: `${baseUrl}/checkout/success`,
+      success_url: `${baseUrl}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url,
       customer_email: auth.email,
       client_reference_id: auth.userId,

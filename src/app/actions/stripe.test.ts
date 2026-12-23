@@ -113,6 +113,7 @@ describe('createCheckoutSession (G0 freeze)', () => {
         client_reference_id: 'user-1',
         metadata: { userId: 'user-1' },
         subscription_data: { metadata: { userId: 'user-1' } },
+        success_url: 'https://wanderbite.com/checkout/success?session_id={CHECKOUT_SESSION_ID}',
       }),
     );
   });

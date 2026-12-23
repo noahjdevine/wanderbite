@@ -8,6 +8,7 @@ import { getMemberProgress, presentMemberProgress } from '@/lib/progress/get-mem
 import { getBiteNotes } from '@/app/actions/bite-notes';
 import { DashboardClient } from '@/components/dashboard/dashboard-client';
 import { SubscriptionSuccessToast } from '@/components/dashboard/paywall-card';
+import { checkoutWelcomeReady } from '@/lib/checkout-welcome';
 import { launchAreaState, resolveProfileAddress } from '@/lib/launch-market';
 import { nextMemberRedirect, profileGate } from '@/lib/auth/member-destinations';
 import { loadCreditsSwapRemaining } from '@/lib/challenges/carried-credits';
@@ -167,7 +168,9 @@ export default async function DashboardPage() {
         <MemberLevelUpCelebration />
       </Suspense>
       <Suspense fallback={null}>
-        <SubscriptionSuccessToast />
+        <SubscriptionSuccessToast
+          welcomeReady={await checkoutWelcomeReady(typedProfile.subscription_status)}
+        />
       </Suspense>
       <div className="mx-auto max-w-7xl px-4 py-20 sm:px-6">
         <h1 className="mb-8 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
