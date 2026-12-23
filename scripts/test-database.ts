@@ -244,6 +244,8 @@ async function main() {
   process.stdout.write('PASS: G16-A deletion request RLS, one open row, and user_id survives auth.users removal.\n');
   process.stdout.write(sql(readFileSync(path.join(root, 'supabase/tests/g16-b-scheduled-deletion.sql'), 'utf8')) + '\n');
   process.stdout.write('PASS: G16-B lock rule, conditional undo vs lock, RLS, and one open request.\n');
+  process.stdout.write(sql(readFileSync(path.join(root, 'supabase/tests/g16-c-deletion-worker.sql'), 'utf8')) + '\n');
+  process.stdout.write('PASS: G16-C claims, checkpoints, anonymized stub, and job row survival.\n');
   await runE06B2ActivityMaintenanceDb({ sql });
   process.stdout.write('PASS: E06-B2 cron-path expiry, cadence selection, and flag-off leaves activities untouched.\n');
   process.stdout.write(sql(readFileSync(path.join(root, 'supabase/tests/e02-credit-safe-swaps.sql'), 'utf8')) + '\n');

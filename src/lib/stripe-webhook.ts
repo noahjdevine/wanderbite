@@ -144,10 +144,24 @@ async function enqueueEffect(
   }
 }
 
+async function deletionAlreadyStarted(
+  supabase: StripeAdminClient,
+  userId: string | null
+): Promise<boolean> {
+  if (!userId || !deletionRequestsEnabled()) return false;
+  const { data, error } = await supabase.rpc('account_deletion_completed_for_user' as never, {
+    p_user_id: userId,
+  } as never);
+  if (error) {
+    throw new RetryableStripeWebhookError(error.message);
+  }
+  return data === true;
+}
+
 async function loadProfileById(
   supabase: StripeAdminClient,
   userId: string
-): Promise<ProfileRow> {
+): Promise<ProfileRow | null> {
   const { data, error } = await supabase
     .from('user_profiles')
     .select('id, email, stripe_customer_id, stripe_subscription_id')
@@ -157,18 +171,19 @@ async function loadProfileById(
     throw new RetryableStripeWebhookError(error.message);
   }
   const rows = (data ?? []) as ProfileRow[];
-  if (rows.length !== 1) {
-    throw new RetryableStripeWebhookError(
-      `Expected one profile for user ${userId}, got ${rows.length}`
-    );
+  if (rows.length === 1) return rows[0]!;
+  if (rows.length === 0 && (await deletionAlreadyStarted(supabase, userId))) {
+    return null;
   }
-  return rows[0]!;
+  throw new RetryableStripeWebhookError(
+    `Expected one profile for user ${userId}, got ${rows.length}`
+  );
 }
 
 async function loadProfileByCustomerId(
   supabase: StripeAdminClient,
   customerId: string
-): Promise<ProfileRow> {
+): Promise<ProfileRow | null> {
   const { data, error } = await supabase
     .from('user_profiles')
     .select('id, email, stripe_customer_id, stripe_subscription_id')
@@ -178,12 +193,16 @@ async function loadProfileByCustomerId(
     throw new RetryableStripeWebhookError(error.message);
   }
   const rows = (data ?? []) as ProfileRow[];
-  if (rows.length !== 1) {
-    throw new RetryableStripeWebhookError(
-      `Expected one profile for customer ${customerId}, got ${rows.length}`
-    );
+  if (rows.length === 1) return rows[0]!;
+  // The anonymized stub keeps stripe_customer_id, so a missing profile after
+  // the flag is on is a deleted member whose stub is already gone. Acknowledge
+  // instead of retrying forever. Do not insert a profile.
+  if (rows.length === 0 && deletionRequestsEnabled()) {
+    return null;
   }
-  return rows[0]!;
+  throw new RetryableStripeWebhookError(
+    `Expected one profile for customer ${customerId}, got ${rows.length}`
+  );
 }
 
 async function resolveProfile(
@@ -192,7 +211,7 @@ async function resolveProfile(
     metadataUserId: string | null;
     customerId: string | null;
   }
-): Promise<ProfileRow> {
+): Promise<ProfileRow | null> {
   if (params.metadataUserId) {
     return loadProfileById(supabase, params.metadataUserId);
   }
@@ -237,6 +256,9 @@ async function applySubscriptionState(params: {
     metadataUserId: params.metadataUserId,
     customerId,
   });
+  if (!profile) {
+    return;
+  }
 
   if (
     await shouldIgnoreSupersededSubscription(
@@ -275,6 +297,10 @@ async function applySubscriptionState(params: {
     subscriptionId: params.subscription.id,
     customerId,
   };
+
+  if (!profile.email) {
+    return;
+  }
 
   if (mapped === 'active') {
     await enqueueEffect(params.supabase, {

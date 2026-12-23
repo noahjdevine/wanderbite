@@ -1,5 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import type Stripe from 'stripe';
+
+vi.mock('@/lib/stripe', () => ({
+  getStripe: () => {
+    throw new Error('live Stripe must not be called');
+  },
+}));
+
+vi.mock('@/lib/account/deletion-schedule', () => ({
+  reconcileAccountDeletionStripe: vi.fn(async () => undefined),
+}));
+
 import {
   canceledEffectKey,
   confirmationEffectKey,
@@ -305,5 +316,37 @@ describe('handleStripeWebhookEvent', () => {
       .filter((call) => call.fn === 'enqueue_webhook_outbox')
       .map((call) => call.args.p_effect_key);
     expect(keys.filter((key) => key === confirmationEffectKey('sub_1'))).toHaveLength(2);
+  });
+
+  it('does not recreate a deleted member or retry forever when the flag is on', async () => {
+    process.env.G16_DELETION_REQUESTS_ENABLED = 'true';
+    const sub = subscription({ status: 'canceled' });
+    const harness = createHarness({
+      subscriptions: { sub_1: sub },
+      profiles: [],
+    });
+    harness.supabase.rpc = vi.fn(async (fn: string, args: Record<string, unknown>) => {
+      harness.rpcCalls.push({ fn, args });
+      if (fn === 'insert_stripe_event') {
+        return {
+          data: { event_id: args.p_event_id, status: 'received', payload: args.p_payload },
+          error: null,
+        };
+      }
+      if (fn === 'claim_stripe_event') return { data: true, error: null };
+      if (fn === 'complete_stripe_event') return { data: true, error: null };
+      if (fn === 'fail_stripe_event') return { data: true, error: null };
+      if (fn === 'account_deletion_completed_for_user') return { data: true, error: null };
+      return { data: null, error: { message: `unexpected rpc ${fn}` } };
+    });
+    const result = await handleStripeWebhookEvent({
+      event: baseEvent('customer.subscription.deleted', sub),
+      supabase: harness.supabase as never,
+      stripe: harness.stripe as never,
+    });
+    delete process.env.G16_DELETION_REQUESTS_ENABLED;
+    expect(result).toEqual({ httpStatus: 200, body: { received: true } });
+    expect(harness.updates).toHaveLength(0);
+    expect(harness.rpcCalls.some((call) => call.fn === 'complete_stripe_event')).toBe(true);
   });
 });
