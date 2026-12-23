@@ -5,6 +5,7 @@ import {
   getPartnerAnalytics,
 } from '@/app/actions/partner-auth';
 import { PartnerDashboard } from '../partner-dashboard';
+import { SUPPORT_EMAIL } from '@/lib/contact';
 import { PartnerSlugLogin } from './partner-slug-login';
 
 export const dynamic = 'force-dynamic';
@@ -45,7 +46,7 @@ export default async function PartnerSlugPage({ params }: PageProps) {
         <h1 className="wb-partner-title">Portal not found</h1>
         <p className="wb-partner-lede">
           Contact{' '}
-          <a href="mailto:support@wanderbite.com">support@wanderbite.com</a>{' '}
+          <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>{' '}
           for your partner link.
         </p>
       </div>

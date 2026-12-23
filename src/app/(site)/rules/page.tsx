@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { SUPPORT_EMAIL } from '@/lib/contact';
 
 const linkClass =
   'font-medium text-primary underline-offset-4 transition-colors hover:underline';
@@ -105,8 +106,8 @@ export default function RulesPage() {
           <ul className="mb-4 list-none space-y-2 pl-0">
             <li>
               <strong>Contact:</strong>{' '}
-              <a href="mailto:support@wanderbite.com" className={linkClass}>
-                support@wanderbite.com
+              <a href={`mailto:${SUPPORT_EMAIL}`} className={linkClass}>
+                {SUPPORT_EMAIL}
               </a>
             </li>
             <li>

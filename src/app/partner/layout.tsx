@@ -1,5 +1,6 @@
+import { SUPPORT_EMAIL } from '@/lib/contact';
+
 const MARKETING_SITE_URL = "https://wanderbite.vercel.app";
-const SUPPORT_EMAIL = "support@wanderbite.com";
 
 export default function PartnerLayout({
   children,

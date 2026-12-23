@@ -1,7 +1,7 @@
 /**
  * Transactional email via Resend.
  * Required: RESEND_API_KEY (add in Vercel dashboard for production).
- * From address uses wanderbite.com; verify the domain in Resend.
+ * From address uses wanderbite.co; verify the domain in Resend.
  */
 import { render, toPlainText } from '@react-email/components';
 import { Resend } from 'resend';

@@ -2,7 +2,7 @@ import { menuUrlAllowlisted } from '@/lib/recipes/menu-sources';
 import { robotsAllowsPath } from '@/lib/recipes/menu-robots';
 
 export const MENU_FETCH_USER_AGENT =
-  'WanderbiteMenuDraftBot/1.0 (+https://wanderbite.com; operator offline inspired-by recipe drafts)';
+  'WanderbiteMenuDraftBot/1.0 (+https://wanderbite.co; operator offline inspired-by recipe drafts)';
 
 export const MENU_FETCH_MIN_INTERVAL_MS = 1000;
 export const MENU_FETCH_TIMEOUT_MS = 10_000;

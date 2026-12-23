@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { loginPartnerFromForm } from '@/app/actions/partner-auth';
 import { persistAndStripPartnerRedeemCode } from '@/lib/pending-redeem-storage';
 import { PartnerPinField } from '@/components/partner/partner-pin-field';
+import { SUPPORT_EMAIL } from '@/lib/contact';
 
 type PartnerSlugLoginProps = {
   restaurantId: string;
@@ -21,7 +22,7 @@ const PIN_ERROR_ID = 'partner-slug-pin-error';
 
 function pinErrorCopy(error: string): string {
   return /invalid pin/i.test(error)
-    ? 'Invalid PIN. Please contact support@wanderbite.com'
+    ? `Invalid PIN. Please contact ${SUPPORT_EMAIL}`
     : error;
 }
 

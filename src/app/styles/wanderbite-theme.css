@@ -954,6 +954,26 @@ body:has(.report-problem-page) nextjs-portal {
   color: var(--wb-ink);
   overflow-x: clip;
 }
+.wb-reading-notice {
+  margin: 0;
+  padding: 1rem 1.25rem;
+  background: var(--wb-cream);
+  color: var(--wb-ink);
+  font-family: var(--font-sans), Outfit, sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.wb-reading-notice a {
+  color: var(--wb-pink-ink);
+  font-weight: 600;
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+.wb-reading-notice a:hover {
+  text-decoration-thickness: 2px;
+}
 .wb-reading main {
   min-height: 0;
   background: transparent;

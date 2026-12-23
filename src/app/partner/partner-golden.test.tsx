@@ -107,8 +107,8 @@ describe('partner portal pages', () => {
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
     expect(screen.getByRole('heading', { level: 1, name: 'Partner Portal' })).toBeTruthy();
     expect(screen.getByText(/Looking for your partner portal/)).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'support@wanderbite.com' }).getAttribute('href')).toBe(
-      'mailto:support@wanderbite.com',
+    expect(screen.getByRole('link', { name: 'support@wanderbite.co' }).getAttribute('href')).toBe(
+      'mailto:support@wanderbite.co',
     );
     expect(screen.getByRole('link', { name: 'Wanderbite home' }).getAttribute('href')).toBe(
       'https://wanderbite.vercel.app',
@@ -116,8 +116,8 @@ describe('partner portal pages', () => {
     expect(screen.getByRole('link', { name: 'Wanderbite' }).getAttribute('href')).toBe(
       'https://wanderbite.vercel.app',
     );
-    expect(screen.getByRole('link', { name: 'Need help? support@wanderbite.com' }).getAttribute('href')).toBe(
-      'mailto:support@wanderbite.com',
+    expect(screen.getByRole('link', { name: 'Need help? support@wanderbite.co' }).getAttribute('href')).toBe(
+      'mailto:support@wanderbite.co',
     );
     expect(screen.getByText('Partner Portal', { selector: 'p' })).toBeTruthy();
   });
@@ -127,8 +127,8 @@ describe('partner portal pages', () => {
     render(await PartnerSlugPage({ params: Promise.resolve({ slug: 'missing' }) }));
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
     expect(screen.getByRole('heading', { level: 1, name: 'Portal not found' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'support@wanderbite.com' }).getAttribute('href')).toBe(
-      'mailto:support@wanderbite.com',
+    expect(screen.getByRole('link', { name: 'support@wanderbite.co' }).getAttribute('href')).toBe(
+      'mailto:support@wanderbite.co',
     );
     expect(screen.queryByLabelText('PIN')).toBeNull();
   });
@@ -433,7 +433,7 @@ describe('partner login forms', () => {
     fireEvent.change(pin, { target: { value: '0042' } });
     fireEvent.submit(pin.closest('form') as HTMLFormElement);
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toBe('Invalid PIN. Please contact support@wanderbite.com');
+    expect(alert.textContent).toBe('Invalid PIN. Please contact support@wanderbite.co');
     expect(pin.getAttribute('aria-describedby')).toBe('partner-slug-pin-error');
     const formData = loginPartnerFromForm.mock.calls[0]?.[1] as FormData;
     expect(formData.get('restaurantId')).toBe('rest-1');
