@@ -1,6 +1,7 @@
 'use server';
 
 import { supersedeBoostArrivalQuote } from '@/app/actions/partner-boost-arrival';
+import { deletionBlocksNewWork } from '@/lib/account/deletion-request';
 import { readAzurePrebuiltReceipt, azureBillScanEnabled } from '@/lib/boost/azure-receipt';
 import { createSupabaseArrivalStore } from '@/lib/boost/arrival-store';
 import { arrivalSessionsEnabled } from '@/lib/boost/flag';
@@ -217,7 +218,9 @@ export async function uploadPartnerBillReceipt(formData: FormData): Promise<Part
   if (versionError || !policy) return { ok: false, code: 'unavailable' };
 
   let proposalInput = manualInput(policy);
-  if (azureBillScanEnabled(process.env.E07_BILL_SCAN_AZURE_ENABLED)) {
+  const azureOn = azureBillScanEnabled(process.env.E07_BILL_SCAN_AZURE_ENABLED);
+  const skipAzure = azureOn && (await deletionBlocksNewWork(memberUserId, 'azure-receipt'));
+  if (azureOn && !skipAzure) {
     const read = await readAzurePrebuiltReceipt({
       objectPath: AZURE_OBJECT_PATH,
       contentType: file.contentType,

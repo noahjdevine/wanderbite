@@ -61,7 +61,9 @@
   "overrides": {
     "sharp": "0.35.5",
     "source-map-js": "1.2.2",
-    "dompurify": "3.4.17"
+    "dompurify": "3.5.2",
+    "domutils": "4.1.2",
+    "ws": "8.23.4"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",

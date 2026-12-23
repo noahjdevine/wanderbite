@@ -1,3 +1,4 @@
+import { addDays } from 'date-fns';
 import { act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -41,6 +42,11 @@ vi.mock('next/link', () => ({
   default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a>,
 }));
 
+/** Cycle start relative to the test clock. Legacy cards expire 30 days after this. */
+const CYCLE_CREATED_AT = new Date().toISOString();
+/** Open visit window relative to the test clock, so the fixture does not expire. */
+const OPEN_DEADLINE = addDays(new Date(), 30).toISOString();
+
 const problem: MemberVisitProblem = {
   id: 'case-1',
   challengeItemId: '44444444-4444-4444-8444-444444444444',
@@ -64,7 +70,7 @@ function item(status: 'assigned' | 'swapped_out' = 'assigned'): GeneratedChallen
       slot_number: 1,
       status,
       offer_version_id: 'version-1',
-      redemption_deadline: '2026-12-01T00:00:00.000Z',
+      redemption_deadline: OPEN_DEADLINE,
       credit_id: null,
     },
     restaurant: {
@@ -115,7 +121,7 @@ describe('report a visit problem', () => {
     return (
       <AdventureTicket
         item={row}
-        cycleCreatedAt="2026-11-01T18:00:00.000Z"
+        cycleCreatedAt={CYCLE_CREATED_AT}
         canSwap={false}
         swapsRemaining={1}
         isSwapping={false}
@@ -194,7 +200,7 @@ describe('report a visit problem', () => {
         challengeItemId="44444444-4444-4444-8444-444444444444"
         code="WB-TEST"
         expiresAt="2026-11-09T02:00:00.000Z"
-        redemptionDeadline="2026-12-01T00:00:00.000Z"
+        redemptionDeadline={OPEN_DEADLINE}
         canReissue={false}
         restaurantName="Test Grill"
         restaurantSlug="test-grill"
@@ -214,7 +220,7 @@ describe('report a visit problem', () => {
         challengeItemId="44444444-4444-4444-8444-444444444444"
         code="WB-TEST"
         expiresAt="2026-11-09T02:00:00.000Z"
-        redemptionDeadline="2026-12-01T00:00:00.000Z"
+        redemptionDeadline={OPEN_DEADLINE}
         canReissue={false}
         restaurantName="Test Grill"
         restaurantSlug="test-grill"
@@ -348,7 +354,7 @@ describe('report a visit problem', () => {
     const placed = await render(
       <AdventureTicket
         item={item()}
-        cycleCreatedAt="2026-11-01T18:00:00.000Z"
+        cycleCreatedAt={CYCLE_CREATED_AT}
         canSwap={false}
         swapsRemaining={1}
         isSwapping={false}
@@ -374,7 +380,7 @@ describe('report a visit problem', () => {
     const card = await render(
       <RestaurantCard
         item={item()}
-        cycleCreatedAt="2026-11-01T18:00:00.000Z"
+        cycleCreatedAt={CYCLE_CREATED_AT}
         canSwap={false}
         isSwapping={false}
         isRedeeming={false}
