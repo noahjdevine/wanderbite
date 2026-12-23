@@ -40,6 +40,7 @@ const API_ROUTES = [
   'src/app/api/cron/end-of-month-reminder/route.ts',
   'src/app/api/cron/refresh-restaurant-photos/route.ts',
   'src/app/api/cron/content-refresh/route.ts',
+  'src/app/api/cron/account-deletion/route.ts',
 ];
 
 const EXPORTED_ACTIONS = [

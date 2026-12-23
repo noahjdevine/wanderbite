@@ -1,5 +1,17 @@
 # Account deletion inventory (G16-A)
 
+## G16-C note
+
+G16-C is the deletion worker. `G16_DELETION_REQUESTS_ENABLED` stays unset. The worker claims a confirmed request only after `scheduled_for`, including Delete now and failed retries. It does not act on an unconfirmed row, on `delete_now_requested_at` alone, on `stripe_sync = failed`, or on a G16-A leftover.
+
+Auth choice: keep an anonymized `user_profiles` stub. `user_profiles.id` still references `auth.users` with NO ACTION, and retained rows RESTRICT on the stub, so the auth user row stays. The worker revokes sessions, bans the auth user, and scrambles the auth email so sign-in is impossible. `legal_attestations.user_id` is no longer a foreign key, so the 21+ and Terms proof survives if auth is removed later.
+
+`boost_arrival_sessions.created_by_user_id` stays on the stub. The member_geo creator check requires that column.
+
+Drawing member ids stay until every prize for that member is fulfilled or forfeited. Each worker run then sweeps completed deletions and clears those ids.
+
+Retention periods for billing, age, and prize records are still open.
+
 ## G16-B note
 
 G16-B schedules deletion. It still does not delete or anonymize rows. `G16_DELETION_REQUESTS_ENABLED` stays unset until G16-C is merged.
@@ -48,7 +60,7 @@ No other `storage.buckets` insert exists in migrations.
 | Table | Disposition | Why |
 | --- | --- | --- |
 | `account_deletion_requests` | retain | The deletion job row. `user_id` is not a foreign key, so it survives `auth.users`. Members select their own pending row. They do not have insert, update, or delete grants. `request_account_deletion()` writes the row. G16-B updates it. This slice only inserts `pending`. |
-| `user_profiles` | UNKNOWN | Personal columns (email, name, phone, address, dietary and allergy flags) are the member's data and are the usual delete. `stripe_customer_id` and `stripe_subscription_id` are the only link to billing, and no written policy says to drop that link at the same time. |
+| `user_profiles` | anonymize stub | G16-C keeps the row, `stripe_customer_id`, and `stripe_subscription_id`. Name, email, username, phone, address, dietary and allergy flags, and other personal columns are cleared. |
 | `user_preferences` | delete | Excluded cuisines. `ON DELETE CASCADE` from `user_profiles`. Not a financial record. |
 | `bite_notes` | delete | Visit notes and ratings. `ON DELETE CASCADE` from `user_profiles`. |
 | `journal_reflections` | delete | Journal text. `ON DELETE CASCADE` from `user_profiles`. |
@@ -62,30 +74,30 @@ No other `storage.buckets` insert exists in migrations.
 | `progression_drawing_entries` | delete | Drawing entries for the member. `ON DELETE CASCADE`. A winner copy lives on `drawing_selection_winners`, which has no foreign key back to this row. |
 | `ai_guest_transfers` | delete | Links a guest id to the member. Not a bill. |
 | `bill_scan_proposals` | delete | The member's receipt parse. `ON DELETE CASCADE` from `user_profiles`. Objects are the `bill-receipts` bucket. |
-| `ai_requests` | UNKNOWN | `result_payload` can hold the member's words (transcript, discover line, recipe answer) and should not stay as their content. The rest of the row is platform spend. `user_id` references `user_profiles` with no `ON DELETE` clause. Noah decides whether the spend row is anonymized or deleted. |
+| `ai_requests` | retain spend, clear payload | G16-C keeps the spend row and sets `result_payload` to null. |
 | `entitlement_credits` | retain | Paid credit ledger. `ON DELETE RESTRICT` from `user_profiles` (`20260925215534`). |
 | `credit_rollover_exceptions` | retain | Record of a credit that could not roll. `ON DELETE RESTRICT`. |
 | `credit_swap_allowances` | retain | Record that the monthly credit swap was used. `ON DELETE RESTRICT`. |
 | `capacity_reservations` | retain | A seat held at a restaurant for a challenge item. `ON DELETE RESTRICT` from `challenge_items`. Fulfillment capacity, not a profile field. |
-| `redemptions` | UNKNOWN | The row is the visit and the discount that was fulfilled, which argues retain. `token_hash`, `encrypted_code`, and `code_iv` are secrets and are not needed as a financial record. The foreign key to `user_profiles` has no `ON DELETE` clause. |
+| `redemptions` | retain visit, clear secrets | G16-C keeps the visit and discount record. `token_hash`, `encrypted_code`, and `code_iv` are set null. Those columns are nullable, and unique `token_hash` allows multiple nulls. |
 | `challenge_cycles` | retain | The month the credits and redemptions hang off. Foreign key to `user_profiles` has no `ON DELETE` clause. Child credits and redemptions are `RESTRICT`, so deleting the cycle is blocked while those rows exist. |
 | `challenge_items` | retain | The assigned restaurant slot. Same fulfillment graph as the cycle. `entitlement_credits.challenge_item_id` is `ON DELETE RESTRICT`. |
-| `visit_problem_cases` | retain | A visit dispute. `ON DELETE RESTRICT` from `user_profiles` (`20261109021548`). |
+| `visit_problem_cases` | retain, redact member text | A visit dispute. `ON DELETE RESTRICT` from `user_profiles` (`20261109021548`). G16-C keeps the row and replaces `explanation` and `member_response` with `[redacted]`. |
 | `visit_problem_savings_adjustments` | retain | A money correction on that dispute. `ON DELETE RESTRICT`. |
 | `visit_problem_opportunities` | retain | A make-up credit granted from that dispute. `ON DELETE RESTRICT`. |
-| `boost_arrival_sessions` | UNKNOWN | A check-in at a restaurant. `created_by_user_id` is the member and is `ON DELETE RESTRICT` (`20261108045959`). The row is also the restaurant's arrival record. Partner rows use `created_by_token_hash` instead. |
+| `boost_arrival_sessions` | retain, keep member link | G16-C leaves `created_by_user_id` pointing at the anonymized stub. The member_geo check requires that column. |
 | `boost_quotes` | retain | The sealed quote for an arrival session. No member id column. It references the session with `ON DELETE RESTRICT`. |
-| `legal_attestations` | UNKNOWN | Proof the member attested 21+ and the terms. `ON DELETE CASCADE` from `auth.users` (`20260924001538`), so today's hard delete removes it. Whether that proof has to survive is not written down. |
-| `email_reminder_deliveries` | UNKNOWN | Send log with `user_id` (`ON DELETE CASCADE`) and `recipient_email`. Operational mail record and personal data in the same row. |
-| `email_suppressions` | UNKNOWN | No `user_id`. Keyed by `normalized_address`. Keeping it stops mail to that address. Deleting it is the erasure of the address. No policy picks one. |
-| `email_webhook_deliveries` | UNKNOWN | Provider events keyed by address, not `user_id`. Same address question as suppressions. |
-| `site_problem_reports` | UNKNOWN | See below. |
+| `legal_attestations` | retain | G16-C keeps the 21+ and Terms proof. The auth foreign key is dropped so the row survives auth removal. |
+| `email_reminder_deliveries` | delete | G16-C deletes this member's rows. |
+| `email_suppressions` | retain address | G16-C keeps the address so it is never mailed again. |
+| `email_webhook_deliveries` | clear address | G16-C replaces the address with `deleted@invalid.invalid`, which satisfies the address shape check. |
+| `site_problem_reports` | retain, anonymize | See below. G16-C keeps the row and clears personal text. |
 | `admin_audit_log` | retain | Operator audit. `actor_user_id` references `auth.users` `ON DELETE RESTRICT` (`026`). It is not the member's content. A member who is the actor blocks auth deletion until this row is handled. |
-| `stripe_events` | UNKNOWN | Billing event log, which argues retain. `payload` can contain a customer email. No `user_id` column. Whether that payload is scrubbed is not written down. |
-| `cron_run_items` | UNKNOWN | `item_key` is a user id for the per-member crons. The row is job state, not a profile. It is not a financial record. |
-| `drawing_selections` | UNKNOWN | `eligible_user_ids` is a copy of member ids for one draw. The migration says this audit has to survive a member delete, and retention is a follow-up (`20261110233322`). |
-| `drawing_selection_winners` | UNKNOWN | `user_id` is not a foreign key, so the row already survives profile deletion. The same migration says retention of that leftover id is a follow-up. |
-| `drawing_fulfillments` | UNKNOWN | No `user_id`. One row per winner. The migration says leftover winner rows are the same follow-up (`20261111010700`). |
+| `stripe_events` | retain, scrub payload | G16-C keeps the row and event id, and clears personal fields in `payload`. |
+| `cron_run_items` | retain | G16-C leaves these rows. |
+| `drawing_selections` | retain until fulfilled, then clear ids | G16-C replaces this member's id in `eligible_user_ids` with the nil UUID after every prize for that member is fulfilled or forfeited. A later worker sweep finishes that cleanup if a drawing was still open. |
+| `drawing_selection_winners` | retain until fulfilled, then clear ids | G16-C sets `user_id` null after fulfillment or forfeit. |
+| `drawing_fulfillments` | retain | No member id column. The winner link stays. |
 | `drawing_fulfillment_events` | retain | Append-only operator log. `actor` is a label, not an auth user id. The member link is only through the fulfillment's winner, which is UNKNOWN above. |
 
 ### `site_problem_reports` (`20261123164045`, applied to hosted 2026-11-23)
@@ -96,7 +108,7 @@ These columns survive that delete: `what_happened`, `trying_to_do`, `page_path`,
 
 `contact_email` is an email address and is not a billing record. That part is anonymize (clear it) if the row is kept.
 
-`what_happened`, `trying_to_do`, `page_path`, and `user_agent` are UNKNOWN. They can identify the member, and they are also the support report. This file does not choose delete versus anonymize for that text.
+G16-C keeps the row, clears `contact_email`, sets `what_happened` to `[redacted]` (the column requires 10 characters), and clears `trying_to_do`, `page_path`, and `user_agent`.
 
 ## Checked and not member-owned
 
