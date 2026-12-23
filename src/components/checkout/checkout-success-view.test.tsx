@@ -35,4 +35,15 @@ describe('CheckoutSuccessView', () => {
     expect(document.querySelector('[aria-live="polite"]')).toBeTruthy();
     expect(screen.getByText(/does not mean the payment failed/)).toBeTruthy();
   });
+
+  it('hides the spinner after automatic checking has stopped', () => {
+    const { rerender } = render(<CheckoutSuccessView state="payment_received" />);
+    expect(document.querySelector('.animate-spin')).toBeTruthy();
+    rerender(<CheckoutSuccessView state="payment_received" checkingStopped />);
+    expect(document.querySelector('.animate-spin')).toBeNull();
+    expect(screen.getByRole('heading').textContent).toBe('Payment received');
+    expect(screen.getByText(/Access is still being set up/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'support@wanderbite.co' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
 });

@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHECKOUT_SUCCESS_POLL_LIMIT_MS, CHECKOUT_SUCCESS_POLL_MS } from '@/lib/checkout-success';
 
@@ -56,12 +56,21 @@ describe('CheckoutSuccessClient', () => {
       await Promise.resolve();
     });
     expect(screen.getByRole('heading').textContent).toBe('Payment received');
+    expect(document.querySelector('.animate-spin')).toBeTruthy();
     const callsAfterFirst = getCheckoutSuccessStatus.mock.calls.length;
     await vi.advanceTimersByTimeAsync(CHECKOUT_SUCCESS_POLL_LIMIT_MS + CHECKOUT_SUCCESS_POLL_MS);
     const callsAfterLimit = getCheckoutSuccessStatus.mock.calls.length;
     await vi.advanceTimersByTimeAsync(CHECKOUT_SUCCESS_POLL_MS * 3);
     expect(getCheckoutSuccessStatus.mock.calls.length).toBe(callsAfterLimit);
     expect(callsAfterLimit).toBeGreaterThan(callsAfterFirst);
+    expect(screen.getByRole('heading').textContent).toBe('Payment received');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(document.querySelector('.animate-spin')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(document.querySelector('.animate-spin')).toBeTruthy();
     expect(screen.getByRole('heading').textContent).toBe('Payment received');
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
   });

@@ -11,11 +11,21 @@ import {
 type CheckoutSuccessViewProps = {
   state: CheckoutSuccessState;
   onTryAgain?: () => void;
+  checkingStopped?: boolean;
 };
 
-export function CheckoutSuccessView({ state, onTryAgain }: CheckoutSuccessViewProps) {
+export function CheckoutSuccessView({
+  state,
+  onTryAgain,
+  checkingStopped,
+}: CheckoutSuccessViewProps) {
   const copy = checkoutSuccessCopy(state);
-  const busy = state === 'checking' || state === 'payment_received' || state === 'checkout_complete' || state === 'processing';
+  const busy =
+    !checkingStopped &&
+    (state === 'checking' ||
+      state === 'payment_received' ||
+      state === 'checkout_complete' ||
+      state === 'processing');
 
   return (
     <main className="mx-auto flex min-h-[60vh] w-full max-w-lg flex-col items-center justify-center px-4 pb-16 pt-10 text-center">

@@ -21,6 +21,7 @@ export function CheckoutSuccessClient({ sessionId }: CheckoutSuccessClientProps)
   const router = useRouter();
   const [state, setState] = useState<CheckoutSuccessState>('checking');
   const [attempt, setAttempt] = useState(0);
+  const [checkingStopped, setCheckingStopped] = useState(false);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inFlightRef = useRef(false);
 
@@ -33,6 +34,7 @@ export function CheckoutSuccessClient({ sessionId }: CheckoutSuccessClientProps)
 
   const handleTryAgain = useCallback(() => {
     setState('checking');
+    setCheckingStopped(false);
     setAttempt((value) => value + 1);
   }, []);
 
@@ -66,7 +68,10 @@ export function CheckoutSuccessClient({ sessionId }: CheckoutSuccessClientProps)
       applyState(next);
       if (next === 'signed_out' || !shouldPollCheckoutSuccess(next)) return;
       const elapsed = Date.now() - startedAt;
-      if (elapsed >= CHECKOUT_SUCCESS_POLL_LIMIT_MS) return;
+      if (elapsed >= CHECKOUT_SUCCESS_POLL_LIMIT_MS) {
+        setCheckingStopped(true);
+        return;
+      }
       timeoutRef.current = setTimeout(() => {
         void tick();
       }, CHECKOUT_SUCCESS_POLL_MS);
@@ -80,5 +85,11 @@ export function CheckoutSuccessClient({ sessionId }: CheckoutSuccessClientProps)
     };
   }, [attempt, clearTimer, router, sessionId]);
 
-  return <CheckoutSuccessView state={state} onTryAgain={handleTryAgain} />;
+  return (
+    <CheckoutSuccessView
+      state={state}
+      onTryAgain={handleTryAgain}
+      checkingStopped={checkingStopped}
+    />
+  );
 }
