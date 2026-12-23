@@ -27,6 +27,12 @@ begin
      or not has_function_privilege('service_role', 'public.confirm_account_deletion_schedule(uuid, text, timestamptz, text, boolean, text, boolean)', 'EXECUTE')
      or not has_function_privilege('service_role', 'public.record_account_deletion_renewal_before(uuid, boolean)', 'EXECUTE')
      or not has_function_privilege('service_role', 'public.clear_account_deletion_renewal_restore(uuid)', 'EXECUTE')
+     or has_function_privilege('authenticated', 'public.begin_account_deletion_delete_now_attempt(uuid)', 'EXECUTE')
+     or has_function_privilege('authenticated', 'public.record_account_deletion_delete_now_cancel(uuid, text)', 'EXECUTE')
+     or has_function_privilege('authenticated', 'public.clear_account_deletion_delete_now_intent(uuid)', 'EXECUTE')
+     or has_function_privilege('authenticated', 'public.abandon_unconfirmed_account_deletion(uuid)', 'EXECUTE')
+     or not has_function_privilege('service_role', 'public.begin_account_deletion_delete_now_attempt(uuid)', 'EXECUTE')
+     or not has_function_privilege('service_role', 'public.abandon_unconfirmed_account_deletion(uuid)', 'EXECUTE')
      or to_regprocedure('public.mark_account_deletion_renewal_off(uuid)') is not null
   then
     raise exception 'FAIL: G16-B grants';
@@ -89,6 +95,14 @@ begin
   select id into req_id
   from public.account_deletion_requests
   where user_id = '616b0000-0000-4000-8000-000000000001';
+
+  perform public.mark_account_deletion_stripe_failed(req_id, 'stripe failed');
+  if public.account_deletion_is_pending('616b0000-0000-4000-8000-000000000001') is distinct from false then
+    raise exception 'FAIL: failed unconfirmed request locked the member';
+  end if;
+  if public.account_deletion_is_pending('616b0000-0000-4000-8000-000000000003') is distinct from true then
+    raise exception 'FAIL: G16-A leftover was not still locked';
+  end if;
 
   confirmed := public.confirm_account_deletion_schedule(
     req_id,

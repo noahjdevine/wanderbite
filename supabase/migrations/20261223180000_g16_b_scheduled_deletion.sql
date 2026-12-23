@@ -6,7 +6,8 @@
 -- Lock means deletion has started: in_progress, failed, a confirmed Delete now
 -- request, a confirmed schedule whose time has passed, or a G16-A leftover
 -- pending row with no deletion time. A confirmed schedule before that time is
--- not locked. An unconfirmed row (stripe_sync = unconfirmed) is not locked.
+-- not locked. An unconfirmed row (stripe_sync unconfirmed or failed) is not
+-- locked. Only a G16-A leftover has stripe_sync null with no schedule.
 -- Delete now intent on a still-open schedule does not lock. Mode becomes
 -- delete_now only in the confirmation write after Stripe cancel succeeds or
 -- is not needed, together with scheduled_for = now.
@@ -29,7 +30,10 @@ alter table public.account_deletion_requests
   add column if not exists wanderbite_set_cancel_at boolean not null default false,
   add column if not exists delete_now_requested_at timestamptz,
   add column if not exists renewal_restore_on_undo boolean not null default false,
-  add column if not exists renewal_restore_owed boolean not null default false;
+  add column if not exists renewal_restore_owed boolean not null default false,
+  add column if not exists delete_now_attempt_started_at timestamptz,
+  add column if not exists delete_now_cancel_subscription_id text,
+  add column if not exists delete_now_cancel_attempted_at timestamptz;
 
 alter table public.account_deletion_requests
   drop constraint if exists account_deletion_requests_mode_check;
@@ -55,6 +59,15 @@ alter table public.account_deletion_requests
     or char_length(stripe_subscription_id) between 1 and 255
   );
 
+alter table public.account_deletion_requests
+  drop constraint if exists account_deletion_requests_delete_now_cancel_subscription_id_len;
+alter table public.account_deletion_requests
+  add constraint account_deletion_requests_delete_now_cancel_subscription_id_len
+  check (
+    delete_now_cancel_subscription_id is null
+    or char_length(delete_now_cancel_subscription_id) between 1 and 255
+  );
+
 comment on column public.account_deletion_requests.scheduled_for is
   'Exact deletion instant. G16-C must not act before this. Null on a G16-A leftover pending row, which stays locked.';
 comment on column public.account_deletion_requests.mode is
@@ -71,10 +84,17 @@ comment on column public.account_deletion_requests.renewal_restore_on_undo is
   'True when undo must turn renewal back on, including after a portal resume that reconcile turned off again.';
 comment on column public.account_deletion_requests.renewal_restore_owed is
   'True after undo when Stripe renewal restore is still owed. Cleared after Stripe succeeds, the subscription has ended, no restore is needed, or a new deletion request starts.';
+comment on column public.account_deletion_requests.delete_now_attempt_started_at is
+  'Set while an explicit Delete now press is in progress. Reconcile must not clear or complete that attempt.';
+comment on column public.account_deletion_requests.delete_now_cancel_subscription_id is
+  'Live subscription id saved before this request''s immediate Stripe cancellation.';
+comment on column public.account_deletion_requests.delete_now_cancel_attempted_at is
+  'Saved before the immediate Stripe cancellation. Reconcile may complete Delete now only with this evidence and an ended subscription.';
 
-create index if not exists account_deletion_requests_unconfirmed_idx
+drop index if exists account_deletion_requests_unconfirmed_idx;
+create index account_deletion_requests_unconfirmed_idx
   on public.account_deletion_requests (requested_at)
-  where status = 'pending' and stripe_sync = 'unconfirmed';
+  where status = 'pending' and stripe_sync in ('unconfirmed', 'failed');
 
 create index if not exists account_deletion_requests_scheduled_open_idx
   on public.account_deletion_requests (scheduled_for)
@@ -107,7 +127,7 @@ as $$
         (
           p_scheduled_for is null
           and p_confirmed_at is null
-          and p_stripe_sync is distinct from 'unconfirmed'
+          and p_stripe_sync is null
         )
         or (
           p_confirmed_at is not null
@@ -248,12 +268,7 @@ begin
   end if;
 
   update public.account_deletion_requests
-    set
-      delete_now_requested_at = coalesce(delete_now_requested_at, now()),
-      mode = case
-        when confirmed_at is null then 'delete_now'
-        else mode
-      end
+    set delete_now_requested_at = coalesce(delete_now_requested_at, now())
   where user_id = v_uid
     and status = 'pending'
     and (
@@ -273,9 +288,7 @@ begin
 
   v_id := public.request_account_deletion();
   update public.account_deletion_requests
-    set
-      mode = 'delete_now',
-      delete_now_requested_at = coalesce(delete_now_requested_at, now())
+    set delete_now_requested_at = coalesce(delete_now_requested_at, now())
   where id = v_id
     and user_id = v_uid
     and status = 'pending'
@@ -285,7 +298,7 @@ end;
 $$;
 
 comment on function public.mark_own_deletion_delete_now() is
-  'Records Delete now intent on the caller''s open request, or starts one. Does not lock and does not change a confirmed schedule''s mode. Rejects anonymous sessions.';
+  'Records Delete now intent on the caller''s open request, or starts one. Does not lock and does not change mode. Rejects anonymous sessions.';
 
 revoke all on function public.mark_own_deletion_delete_now()
   from public, anon, authenticated, service_role;
@@ -433,6 +446,10 @@ begin
         else true
       end,
       confirmed_at = coalesce(confirmed_at, now()),
+      delete_now_attempt_started_at = case
+        when p_mode = 'delete_now' then null
+        else delete_now_attempt_started_at
+      end,
       last_error = null
   where id = p_id
     and status = 'pending'
@@ -616,6 +633,167 @@ revoke all on function public.mark_account_deletion_stripe_failed(uuid, text)
   from public, anon, authenticated, service_role;
 grant execute on function public.mark_account_deletion_stripe_failed(uuid, text) to service_role;
 
+create or replace function public.begin_account_deletion_delete_now_attempt(p_id uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_updated integer;
+begin
+  update public.account_deletion_requests
+    set delete_now_attempt_started_at = now()
+  where id = p_id
+    and status = 'pending'
+    and (
+      confirmed_at is null
+      or (
+        scheduled_for is not null
+        and scheduled_for > now()
+        and mode is distinct from 'delete_now'
+      )
+    );
+  get diagnostics v_updated = row_count;
+  return v_updated = 1;
+end;
+$$;
+
+comment on function public.begin_account_deletion_delete_now_attempt(uuid) is
+  'Marks an explicit Delete now attempt in progress. Service role only.';
+
+revoke all on function public.begin_account_deletion_delete_now_attempt(uuid)
+  from public, anon, authenticated, service_role;
+grant execute on function public.begin_account_deletion_delete_now_attempt(uuid) to service_role;
+
+create or replace function public.record_account_deletion_delete_now_cancel(
+  p_id uuid,
+  p_subscription_id text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_updated integer;
+begin
+  if p_id is null
+    or p_subscription_id is null
+    or char_length(p_subscription_id) not between 1 and 255
+  then
+    return false;
+  end if;
+
+  update public.account_deletion_requests
+    set
+      stripe_subscription_id = coalesce(stripe_subscription_id, p_subscription_id),
+      delete_now_cancel_subscription_id = p_subscription_id,
+      delete_now_cancel_attempted_at = coalesce(delete_now_cancel_attempted_at, now()),
+      delete_now_requested_at = coalesce(delete_now_requested_at, now())
+  where id = p_id
+    and status = 'pending';
+  get diagnostics v_updated = row_count;
+  return v_updated = 1;
+end;
+$$;
+
+comment on function public.record_account_deletion_delete_now_cancel(uuid, text) is
+  'Saves the live subscription id before this request''s immediate cancellation. Service role only.';
+
+revoke all on function public.record_account_deletion_delete_now_cancel(uuid, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.record_account_deletion_delete_now_cancel(uuid, text) to service_role;
+
+create or replace function public.finish_account_deletion_delete_now_attempt(p_id uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_updated integer;
+begin
+  update public.account_deletion_requests
+    set delete_now_attempt_started_at = null
+  where id = p_id
+    and status = 'pending';
+  get diagnostics v_updated = row_count;
+  return v_updated = 1;
+end;
+$$;
+
+comment on function public.finish_account_deletion_delete_now_attempt(uuid) is
+  'Clears the in-progress Delete now marker. Service role only.';
+
+revoke all on function public.finish_account_deletion_delete_now_attempt(uuid)
+  from public, anon, authenticated, service_role;
+grant execute on function public.finish_account_deletion_delete_now_attempt(uuid) to service_role;
+
+create or replace function public.clear_account_deletion_delete_now_intent(p_id uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_updated integer;
+begin
+  update public.account_deletion_requests
+    set
+      delete_now_requested_at = null,
+      delete_now_attempt_started_at = null,
+      delete_now_cancel_subscription_id = null,
+      delete_now_cancel_attempted_at = null,
+      mode = case when confirmed_at is null then null else mode end
+  where id = p_id
+    and status = 'pending'
+    and mode is distinct from 'delete_now';
+  get diagnostics v_updated = row_count;
+  return v_updated = 1;
+end;
+$$;
+
+comment on function public.clear_account_deletion_delete_now_intent(uuid) is
+  'Clears leftover Delete now intent without changing a confirmed schedule. Service role only.';
+
+revoke all on function public.clear_account_deletion_delete_now_intent(uuid)
+  from public, anon, authenticated, service_role;
+grant execute on function public.clear_account_deletion_delete_now_intent(uuid) to service_role;
+
+create or replace function public.abandon_unconfirmed_account_deletion(p_id uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_updated integer;
+begin
+  update public.account_deletion_requests
+    set
+      status = 'cancelled',
+      cancelled_at = now(),
+      delete_now_requested_at = null,
+      delete_now_attempt_started_at = null,
+      delete_now_cancel_subscription_id = null,
+      delete_now_cancel_attempted_at = null,
+      mode = null
+  where id = p_id
+    and status = 'pending'
+    and confirmed_at is null;
+  get diagnostics v_updated = row_count;
+  return v_updated = 1;
+end;
+$$;
+
+comment on function public.abandon_unconfirmed_account_deletion(uuid) is
+  'Cancels an unconfirmed first request so a failed Delete now leaves no open deletion. Service role only.';
+
+revoke all on function public.abandon_unconfirmed_account_deletion(uuid)
+  from public, anon, authenticated, service_role;
+grant execute on function public.abandon_unconfirmed_account_deletion(uuid) to service_role;
+
 drop function if exists public.mark_account_deletion_renewal_off(uuid);
 
 create or replace function public.lock_due_account_deletion(p_user_id uuid)
@@ -663,7 +841,10 @@ returns table (
   wanderbite_set_cancel_at boolean,
   delete_now_requested_at timestamptz,
   renewal_restore_on_undo boolean,
-  renewal_restore_owed boolean
+  renewal_restore_owed boolean,
+  delete_now_attempt_started_at timestamptz,
+  delete_now_cancel_subscription_id text,
+  delete_now_cancel_attempted_at timestamptz
 )
 language sql
 stable
@@ -684,7 +865,10 @@ as $$
     r.wanderbite_set_cancel_at,
     r.delete_now_requested_at,
     r.renewal_restore_on_undo,
-    r.renewal_restore_owed
+    r.renewal_restore_owed,
+    r.delete_now_attempt_started_at,
+    r.delete_now_cancel_subscription_id,
+    r.delete_now_cancel_attempted_at
   from public.account_deletion_requests as r
   where (
       r.status = 'pending'
@@ -728,7 +912,10 @@ returns table (
   wanderbite_set_cancel_at boolean,
   delete_now_requested_at timestamptz,
   renewal_restore_on_undo boolean,
-  renewal_restore_owed boolean
+  renewal_restore_owed boolean,
+  delete_now_attempt_started_at timestamptz,
+  delete_now_cancel_subscription_id text,
+  delete_now_cancel_attempted_at timestamptz
 )
 language sql
 stable
@@ -749,7 +936,10 @@ as $$
     r.wanderbite_set_cancel_at,
     r.delete_now_requested_at,
     r.renewal_restore_on_undo,
-    r.renewal_restore_owed
+    r.renewal_restore_owed,
+    r.delete_now_attempt_started_at,
+    r.delete_now_cancel_subscription_id,
+    r.delete_now_cancel_attempted_at
   from public.account_deletion_requests as r
   where r.user_id = p_user_id
     and r.status in ('pending', 'in_progress', 'failed')

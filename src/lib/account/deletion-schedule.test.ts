@@ -63,6 +63,9 @@ function row(overrides: Partial<OpenDeletionRow> = {}): OpenDeletionRow {
     delete_now_requested_at: null,
     renewal_restore_on_undo: false,
     renewal_restore_owed: false,
+    delete_now_attempt_started_at: null,
+    delete_now_cancel_subscription_id: null,
+    delete_now_cancel_attempted_at: null,
     ...overrides,
   };
 }
@@ -490,9 +493,13 @@ describe('G16-B repair regressions', () => {
   });
 
   it('scheduled then Delete now with a Stripe error keeps the original date and still allows undo', async () => {
-    const current = scheduled();
+    let current: OpenDeletionRow = scheduled();
     rpcWithSnapshot((fn) => {
       if (fn === 'read_account_deletion_for_user') return { data: [current], error: null };
+      if (fn === 'clear_account_deletion_delete_now_intent') {
+        current = { ...current, delete_now_requested_at: null };
+        return { data: true, error: null };
+      }
       return { data: true, error: null };
     });
     const stripe = fakeStripe(sub({ cancel_at_period_end: true }));
@@ -533,6 +540,8 @@ describe('G16-B repair regressions', () => {
     let current = {
       ...scheduled(),
       delete_now_requested_at: NOW.toISOString(),
+      delete_now_cancel_subscription_id: 'sub_1',
+      delete_now_cancel_attempted_at: NOW.toISOString(),
     };
     rpcWithSnapshot((fn, args) => {
       if (fn === 'read_account_deletion_for_user') return { data: [current], error: null };
@@ -556,13 +565,17 @@ describe('G16-B repair regressions', () => {
   });
 
   it('does not let reconcile cancel a live subscription after a scheduled Delete now error', async () => {
-    const current = {
+    let current: OpenDeletionRow = {
       ...scheduled(),
       delete_now_requested_at: NOW.toISOString(),
     };
     rpcWithSnapshot((fn) => {
       if (fn === 'read_account_deletion_for_user') return { data: [current], error: null };
       if (fn === 'read_owed_account_deletion_renewal_restore') return { data: [], error: null };
+      if (fn === 'clear_account_deletion_delete_now_intent') {
+        current = { ...current, delete_now_requested_at: null };
+        return { data: true, error: null };
+      }
       return { data: true, error: null };
     });
     process.env.G16_DELETION_REQUESTS_ENABLED = 'true';
@@ -570,6 +583,7 @@ describe('G16-B repair regressions', () => {
     await reconcileAccountDeletionStripe({ stripe, now: NOW, userId: USER });
     expect(stripe.cancels).toHaveLength(0);
     expect(current.mode).toBe('period_end');
+    expect(current.delete_now_requested_at).toBeNull();
   });
 
   it('turns renewal back on after schedule, webhook reconcile, and undo', async () => {
@@ -891,5 +905,269 @@ describe('G16-B repair regressions', () => {
     expect(rpc.mock.calls.some((call) => call[0] === 'clear_account_deletion_renewal_restore')).toBe(
       true,
     );
+  });
+});
+
+describe('G16-B second repair regressions', () => {
+  it('Delete now with no schedule and a Stripe error leaves no intent, then Delete account schedules without cancel', async () => {
+    let current: OpenDeletionRow | null = row();
+    rpcWithSnapshot((fn, args) => {
+      if (fn === 'read_account_deletion_for_user') {
+        return { data: current ? [current] : [], error: null };
+      }
+      if (fn === 'abandon_unconfirmed_account_deletion') {
+        current = null;
+        return { data: true, error: null };
+      }
+      if (fn === 'record_account_deletion_renewal_before') {
+        if (current) {
+          current = {
+            ...current,
+            renewal_was_off_before: Boolean(args?.p_renewal_was_off_before),
+          };
+        }
+        return { data: true, error: null };
+      }
+      if (fn === 'confirm_account_deletion_schedule' && current) {
+        current = {
+          ...current,
+          confirmed_at: NOW.toISOString(),
+          scheduled_for: String(args?.p_scheduled_for ?? ''),
+          mode: args?.p_mode === 'delete_now' ? 'delete_now' : 'period_end',
+          stripe_sync: 'synced',
+          stripe_subscription_id: 'sub_1',
+        };
+        return { data: true, error: null };
+      }
+      return { data: true, error: null };
+    });
+    maybeSingle.mockResolvedValue({ data: { stripe_subscription_id: 'sub_1' }, error: null });
+    const stripe = fakeStripe(sub());
+    stripe.cancel = async () => {
+      throw new Error('stripe down');
+    };
+    await expect(
+      finishDeletionRequest({ userId: USER, deleteNow: true, stripe, now: NOW }),
+    ).resolves.toEqual({ ok: false, error: ACCOUNT_DELETION_SCHEDULE_FAILED });
+    expect(current).toBeNull();
+
+    current = row();
+    const retry = fakeStripe(sub());
+    await expect(
+      finishDeletionRequest({ userId: USER, deleteNow: false, stripe: retry, now: NOW }),
+    ).resolves.toMatchObject({ ok: true, mode: 'period_end', locked: false });
+    expect(retry.cancels).toHaveLength(0);
+    expect(retry.updates).toHaveLength(1);
+  });
+
+  it('failed Delete now then reconcile with a live subscription cancels nothing and leaves no open request', async () => {
+    let current: OpenDeletionRow | null = row({
+      stripe_sync: 'failed',
+      delete_now_requested_at: NOW.toISOString(),
+      stripe_subscription_id: 'sub_1',
+    });
+    rpcWithSnapshot((fn) => {
+      if (fn === 'read_account_deletion_for_user') {
+        return { data: current ? [current] : [], error: null };
+      }
+      if (fn === 'read_owed_account_deletion_renewal_restore') return { data: [], error: null };
+      if (fn === 'abandon_unconfirmed_account_deletion') {
+        current = null;
+        return { data: true, error: null };
+      }
+      return { data: true, error: null };
+    });
+    process.env.G16_DELETION_REQUESTS_ENABLED = 'true';
+    const stripe = fakeStripe(sub());
+    await reconcileAccountDeletionStripe({ stripe, now: NOW, userId: USER });
+    expect(stripe.cancels).toHaveLength(0);
+    expect(current).toBeNull();
+  });
+
+  it('failed Delete now then a natural subscription end deletes and locks nothing', async () => {
+    const current: OpenDeletionRow | null = null;
+    rpcWithSnapshot((fn) => {
+      if (fn === 'read_account_deletion_for_user') {
+        return { data: current ? [current] : [], error: null };
+      }
+      if (fn === 'read_owed_account_deletion_renewal_restore') return { data: [], error: null };
+      return { data: true, error: null };
+    });
+    process.env.G16_DELETION_REQUESTS_ENABLED = 'true';
+    const stripe = fakeStripe(sub({ status: 'canceled' }));
+    await reconcileAccountDeletionStripe({ stripe, now: NOW, userId: USER });
+    expect(stripe.cancels).toHaveLength(0);
+    expect(current).toBeNull();
+  });
+
+  it('reconcile completes Delete now after Stripe cancelled and confirmation failed', async () => {
+    let current = row({
+      stripe_sync: 'failed',
+      stripe_subscription_id: 'sub_1',
+      delete_now_requested_at: NOW.toISOString(),
+      delete_now_cancel_subscription_id: 'sub_1',
+      delete_now_cancel_attempted_at: NOW.toISOString(),
+    });
+    rpcWithSnapshot((fn, args) => {
+      if (fn === 'read_account_deletion_for_user') return { data: [current], error: null };
+      if (fn === 'read_owed_account_deletion_renewal_restore') return { data: [], error: null };
+      if (fn === 'confirm_account_deletion_schedule') {
+        current = {
+          ...current,
+          mode: 'delete_now',
+          confirmed_at: NOW.toISOString(),
+          scheduled_for: String(args?.p_scheduled_for ?? NOW.toISOString()),
+        };
+        return { data: true, error: null };
+      }
+      return { data: true, error: null };
+    });
+    process.env.G16_DELETION_REQUESTS_ENABLED = 'true';
+    const stripe = fakeStripe(sub({ status: 'canceled' }));
+    await reconcileAccountDeletionStripe({ stripe, now: NOW, userId: USER });
+    expect(stripe.cancels).toHaveLength(0);
+    expect(current.mode).toBe('delete_now');
+  });
+
+  it('does not complete Delete now when the subscription had already ended before the failed press', async () => {
+    let current: OpenDeletionRow | null = row({
+      stripe_sync: 'failed',
+      stripe_subscription_id: 'sub_1',
+      delete_now_requested_at: NOW.toISOString(),
+    });
+    rpcWithSnapshot((fn) => {
+      if (fn === 'read_account_deletion_for_user') {
+        return { data: current ? [current] : [], error: null };
+      }
+      if (fn === 'read_owed_account_deletion_renewal_restore') return { data: [], error: null };
+      if (fn === 'abandon_unconfirmed_account_deletion') {
+        current = null;
+        return { data: true, error: null };
+      }
+      return { data: true, error: null };
+    });
+    process.env.G16_DELETION_REQUESTS_ENABLED = 'true';
+    const stripe = fakeStripe(sub({ status: 'canceled' }));
+    await reconcileAccountDeletionStripe({ stripe, now: NOW, userId: USER });
+    expect(current).toBeNull();
+    expect(stripe.cancels).toHaveLength(0);
+  });
+
+  it('scheduled failed Delete now still turns renewal off after a portal resume, and undo turns it back on', async () => {
+    let current: OpenDeletionRow = row({
+      confirmed_at: NOW.toISOString(),
+      scheduled_for: '2027-01-15T03:00:00.000Z',
+      mode: 'period_end',
+      stripe_subscription_id: 'sub_1',
+      stripe_sync: 'synced',
+      renewal_was_off_before: false,
+      delete_now_requested_at: NOW.toISOString(),
+    });
+    rpcWithSnapshot((fn) => {
+      if (fn === 'read_account_deletion_for_user') return { data: [current], error: null };
+      if (fn === 'read_owed_account_deletion_renewal_restore') return { data: [], error: null };
+      if (fn === 'clear_account_deletion_delete_now_intent') {
+        current = { ...current, delete_now_requested_at: null };
+        return { data: true, error: null };
+      }
+      return { data: true, error: null };
+    });
+    process.env.G16_DELETION_REQUESTS_ENABLED = 'true';
+    const stripe = fakeStripe(sub({ cancel_at_period_end: false }));
+    await reconcileAccountDeletionStripe({ stripe, now: NOW, userId: USER });
+    expect(stripe.updates[0]?.params).toEqual({ cancel_at_period_end: true });
+    expect(current.mode).toBe('period_end');
+
+    await expect(
+      undoScheduledDeletion({
+        userId: USER,
+        stripe,
+        cancelOwn: async () => ({
+          data: [
+            {
+              id: REQUEST,
+              renewal_was_off_before: false,
+              stripe_subscription_id: 'sub_1',
+              wanderbite_set_cancel_at: false,
+              renewal_restore_owed: true,
+              renewal_restore_on_undo: true,
+            },
+          ],
+          error: null,
+        }),
+      }),
+    ).resolves.toMatchObject({ ok: true });
+    expect(stripe.updates.at(-1)?.params).toEqual({ cancel_at_period_end: false });
+  });
+
+  it('scheduled row with no subscription id and leftover intent cancels nothing and keeps the schedule', async () => {
+    let current: OpenDeletionRow = row({
+      confirmed_at: NOW.toISOString(),
+      scheduled_for: '2027-01-15T03:00:00.000Z',
+      mode: 'period_end',
+      stripe_subscription_id: null,
+      stripe_sync: 'not_needed',
+      delete_now_requested_at: NOW.toISOString(),
+    });
+    rpcWithSnapshot((fn) => {
+      if (fn === 'read_account_deletion_for_user') return { data: [current], error: null };
+      if (fn === 'read_owed_account_deletion_renewal_restore') return { data: [], error: null };
+      if (fn === 'clear_account_deletion_delete_now_intent') {
+        current = { ...current, delete_now_requested_at: null };
+        return { data: true, error: null };
+      }
+      return { data: true, error: null };
+    });
+    maybeSingle.mockResolvedValue({ data: { stripe_subscription_id: 'sub_1' }, error: null });
+    process.env.G16_DELETION_REQUESTS_ENABLED = 'true';
+    const stripe = fakeStripe(sub());
+    await reconcileAccountDeletionStripe({ stripe, now: NOW, userId: USER });
+    expect(stripe.cancels).toHaveLength(0);
+    expect(current.mode).toBe('period_end');
+    expect(current.scheduled_for).toBe('2027-01-15T03:00:00.000Z');
+  });
+
+  it('does not change Stripe when the restore mark fails', async () => {
+    const current = row({
+      confirmed_at: NOW.toISOString(),
+      scheduled_for: '2027-01-15T03:00:00.000Z',
+      mode: 'period_end',
+      stripe_subscription_id: 'sub_1',
+      stripe_sync: 'synced',
+      renewal_was_off_before: false,
+    });
+    rpcWithSnapshot((fn) => {
+      if (fn === 'read_account_deletion_for_user') return { data: [current], error: null };
+      if (fn === 'read_owed_account_deletion_renewal_restore') return { data: [], error: null };
+      if (fn === 'mark_account_deletion_renewal_restore_on_undo') {
+        return { data: false, error: null };
+      }
+      return { data: true, error: null };
+    });
+    process.env.G16_DELETION_REQUESTS_ENABLED = 'true';
+    const stripe = fakeStripe(sub({ cancel_at_period_end: false }));
+    await reconcileAccountDeletionStripe({ stripe, now: NOW, userId: USER });
+    expect(stripe.updates).toHaveLength(0);
+  });
+
+  it('does not break an in-progress Delete now', async () => {
+    const current = row({
+      delete_now_requested_at: NOW.toISOString(),
+      delete_now_attempt_started_at: NOW.toISOString(),
+      stripe_subscription_id: 'sub_1',
+    });
+    rpcWithSnapshot((fn) => {
+      if (fn === 'read_account_deletion_for_user') return { data: [current], error: null };
+      if (fn === 'read_owed_account_deletion_renewal_restore') return { data: [], error: null };
+      return { data: true, error: null };
+    });
+    process.env.G16_DELETION_REQUESTS_ENABLED = 'true';
+    const stripe = fakeStripe(sub());
+    await reconcileAccountDeletionStripe({ stripe, now: NOW, userId: USER });
+    expect(stripe.cancels).toHaveLength(0);
+    expect(rpc.mock.calls.some((call) => call[0] === 'abandon_unconfirmed_account_deletion')).toBe(
+      false,
+    );
+    expect(current.delete_now_requested_at).toBe(NOW.toISOString());
   });
 });
