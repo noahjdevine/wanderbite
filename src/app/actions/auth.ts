@@ -273,6 +273,7 @@ export async function keepMyAccount(): Promise<KeepAccountResult> {
       message: undoConfirmationCopy({
         renewalWasOffBefore: undone.renewalWasOffBefore,
         subscriptionEnded: undone.subscriptionEnded,
+        renewalRestorePending: undone.renewalRestorePending,
       }),
     };
   } catch {

@@ -28,7 +28,11 @@ export const DELETE_NOW_WARNING =
 export function undoConfirmationCopy(input: {
   renewalWasOffBefore: boolean;
   subscriptionEnded: boolean;
+  renewalRestorePending?: boolean;
 }): string {
+  if (input.renewalRestorePending) {
+    return 'Your account is kept. Renewal is not back on yet. We will keep trying. Check Manage billing.';
+  }
   if (input.subscriptionEnded) {
     return 'Your account is kept. The subscription has already ended and cannot be restored.';
   }

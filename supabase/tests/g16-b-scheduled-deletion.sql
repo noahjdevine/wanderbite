@@ -19,8 +19,15 @@ begin
      or has_function_privilege('authenticated', 'public.account_deletion_is_pending(uuid)', 'EXECUTE')
      or has_function_privilege('authenticated', 'public.confirm_account_deletion_schedule(uuid, text, timestamptz, text, boolean, text, boolean)', 'EXECUTE')
      or has_function_privilege('authenticated', 'public.lock_due_account_deletion(uuid)', 'EXECUTE')
+     or has_function_privilege('authenticated', 'public.record_account_deletion_renewal_before(uuid, boolean)', 'EXECUTE')
+     or has_function_privilege('authenticated', 'public.mark_account_deletion_renewal_restore_on_undo(uuid)', 'EXECUTE')
+     or has_function_privilege('authenticated', 'public.clear_account_deletion_renewal_restore(uuid)', 'EXECUTE')
+     or has_function_privilege('authenticated', 'public.read_owed_account_deletion_renewal_restore(uuid)', 'EXECUTE')
      or not has_function_privilege('authenticated', 'public.cancel_own_account_deletion()', 'EXECUTE')
      or not has_function_privilege('service_role', 'public.confirm_account_deletion_schedule(uuid, text, timestamptz, text, boolean, text, boolean)', 'EXECUTE')
+     or not has_function_privilege('service_role', 'public.record_account_deletion_renewal_before(uuid, boolean)', 'EXECUTE')
+     or not has_function_privilege('service_role', 'public.clear_account_deletion_renewal_restore(uuid)', 'EXECUTE')
+     or to_regprocedure('public.mark_account_deletion_renewal_off(uuid)') is not null
   then
     raise exception 'FAIL: G16-B grants';
   end if;
@@ -306,3 +313,112 @@ begin
     raise exception 'FAIL: second open request inserted';
   exception when unique_violation then null; end;
 end $$;
+
+-- Delete now intent on a confirmed schedule does not lock until confirmation.
+insert into auth.users (id) values ('616b0000-0000-4000-8000-000000000006');
+select set_config('request.jwt.claim.sub', '616b0000-0000-4000-8000-000000000006', true);
+set local role authenticated;
+do $$
+declare
+  req_id uuid;
+  kept_mode text;
+  intent_at timestamptz;
+begin
+  req_id := public.request_account_deletion();
+  reset role;
+  set local role service_role;
+  perform public.confirm_account_deletion_schedule(
+    req_id,
+    'period_end',
+    now() + interval '10 days',
+    'sub_lock',
+    false,
+    'synced',
+    false
+  );
+  reset role;
+  set local role authenticated;
+  perform public.mark_own_deletion_delete_now();
+  reset role;
+  select mode, delete_now_requested_at
+    into kept_mode, intent_at
+  from public.account_deletion_requests
+  where id = req_id;
+  if kept_mode is distinct from 'period_end' or intent_at is null then
+    raise exception 'FAIL: Delete now intent changed mode or was not recorded';
+  end if;
+  set local role service_role;
+  if public.account_deletion_is_pending('616b0000-0000-4000-8000-000000000006') is distinct from false then
+    raise exception 'FAIL: Delete now intent locked a still-open schedule';
+  end if;
+  perform public.confirm_account_deletion_schedule(
+    req_id,
+    'delete_now',
+    now(),
+    'sub_lock',
+    false,
+    'synced',
+    false
+  );
+  if public.account_deletion_is_pending('616b0000-0000-4000-8000-000000000006') is distinct from true then
+    raise exception 'FAIL: confirmed Delete now did not lock';
+  end if;
+end $$;
+reset role;
+
+-- Undo records an owed restore in the same write, and a new request clears it.
+insert into auth.users (id) values ('616b0000-0000-4000-8000-000000000007');
+select set_config('request.jwt.claim.sub', '616b0000-0000-4000-8000-000000000007', true);
+set local role authenticated;
+do $$
+declare
+  req_id uuid;
+  owed boolean;
+  new_id uuid;
+  saved_off boolean;
+begin
+  req_id := public.request_account_deletion();
+  reset role;
+  set local role service_role;
+  perform public.record_account_deletion_renewal_before(req_id, false);
+  perform public.confirm_account_deletion_schedule(
+    req_id,
+    'period_end',
+    now() + interval '4 days',
+    'sub_restore',
+    false,
+    'synced',
+    false
+  );
+  reset role;
+  set local role authenticated;
+  select renewal_restore_owed into owed from public.cancel_own_account_deletion();
+  if owed is distinct from true then
+    raise exception 'FAIL: undo did not record an owed renewal restore';
+  end if;
+  reset role;
+  if (
+    select renewal_restore_owed
+    from public.account_deletion_requests
+    where id = req_id
+  ) is distinct from true then
+    raise exception 'FAIL: owed restore was not stored on the cancelled row';
+  end if;
+  set local role authenticated;
+  new_id := public.request_account_deletion();
+  reset role;
+  if (
+    select renewal_restore_owed
+    from public.account_deletion_requests
+    where id = req_id
+  ) is distinct from false then
+    raise exception 'FAIL: new request left the old restore owed';
+  end if;
+  select renewal_was_off_before into saved_off
+  from public.account_deletion_requests
+  where id = new_id;
+  if saved_off is distinct from false then
+    raise exception 'FAIL: new request did not treat renewal as on';
+  end if;
+end $$;
+reset role;

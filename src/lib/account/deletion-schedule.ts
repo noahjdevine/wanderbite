@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { getStripe } from '@/lib/stripe';
 import { stripePeriodEndIso } from '@/lib/stripe-subscription';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
@@ -42,6 +43,9 @@ export type OpenDeletionRow = {
   stripe_sync: string | null;
   confirmed_at: string | null;
   wanderbite_set_cancel_at: boolean | null;
+  delete_now_requested_at: string | null;
+  renewal_restore_on_undo: boolean | null;
+  renewal_restore_owed: boolean | null;
 };
 
 type AdminRpc = {
@@ -71,9 +75,11 @@ const NO_STRIPE_CHANGE_STATUSES = new Set([
 
 export function stripeIdempotencyKey(
   requestId: string,
-  action: 'schedule' | 'undo' | 'delete_now' | 'reconcile_off',
+  action: 'schedule' | 'undo' | 'delete_now' | 'reconcile_off' | 'restore',
+  nonce?: string,
 ): string {
-  return `g16b:${requestId}:${action}`;
+  if (action === 'delete_now') return `g16b:${requestId}:delete_now`;
+  return `g16b:${requestId}:${action}:${nonce ?? randomUUID()}`;
 }
 
 function asSnapshot(value: unknown): StripeSubscriptionSnapshot | null {
@@ -130,10 +136,18 @@ function renewalAlreadyOff(subscription: StripeSubscriptionSnapshot): boolean {
   return subscription.cancel_at_period_end === true || subscription.cancel_at != null;
 }
 
+function subscriptionEnded(subscription: StripeSubscriptionSnapshot | null): boolean {
+  return !subscription || subscription.status === 'canceled' || subscription.status === 'incomplete_expired';
+}
+
 function isFutureIso(iso: string | null, now: Date): iso is string {
   if (!iso) return false;
   const ms = new Date(iso).getTime();
   return !Number.isNaN(ms) && ms > now.getTime();
+}
+
+function wantsDeleteNow(row: OpenDeletionRow, deleteNow: boolean): boolean {
+  return deleteNow || row.mode === 'delete_now' || Boolean(row.delete_now_requested_at);
 }
 
 export type SchedulePlan =
@@ -154,7 +168,11 @@ export function planScheduledDeletion(input: {
   requestedAt: Date;
   now: Date;
   deleteNow: boolean;
+  renewalWasOffBefore?: boolean | null;
 }): SchedulePlan {
+  const savedOff =
+    typeof input.renewalWasOffBefore === 'boolean' ? input.renewalWasOffBefore : null;
+
   if (input.deleteNow) {
     const cancelNow =
       Boolean(input.subscription) &&
@@ -165,7 +183,8 @@ export function planScheduledDeletion(input: {
       mode: 'delete_now',
       scheduledFor: input.now.toISOString(),
       stripeSubscriptionId: input.subscription?.id ?? null,
-      renewalWasOffBefore: input.subscription ? renewalAlreadyOff(input.subscription) : false,
+      renewalWasOffBefore:
+        savedOff ?? (input.subscription ? renewalAlreadyOff(input.subscription) : false),
       stripeSync: cancelNow ? 'synced' : 'not_needed',
       wanderbiteSetCancelAt: false,
       stripeAction: cancelNow ? 'cancel_now' : 'none',
@@ -179,7 +198,7 @@ export function planScheduledDeletion(input: {
       mode: 'seven_day',
       scheduledFor: sevenDayDeletionInstant(input.requestedAt).toISOString(),
       stripeSubscriptionId: subscription?.id ?? null,
-      renewalWasOffBefore: subscription ? renewalAlreadyOff(subscription) : false,
+      renewalWasOffBefore: savedOff ?? (subscription ? renewalAlreadyOff(subscription) : false),
       stripeSync: 'not_needed',
       wanderbiteSetCancelAt: false,
       stripeAction: 'none',
@@ -192,14 +211,15 @@ export function planScheduledDeletion(input: {
       mode: 'seven_day',
       scheduledFor: sevenDayDeletionInstant(input.requestedAt).toISOString(),
       stripeSubscriptionId: subscription.id,
-      renewalWasOffBefore: renewalAlreadyOff(subscription),
+      renewalWasOffBefore: savedOff ?? renewalAlreadyOff(subscription),
       stripeSync: 'not_needed',
       wanderbiteSetCancelAt: false,
       stripeAction: 'none',
     };
   }
 
-  const alreadyOff = renewalAlreadyOff(subscription);
+  const liveOff = renewalAlreadyOff(subscription);
+  const alreadyOff = savedOff ?? liveOff;
   const scheduledEnd = alreadyOff
     ? (cancelAtIso(subscription) ?? periodEndIso(subscription))
     : periodEndIso(subscription);
@@ -220,7 +240,7 @@ export function planScheduledDeletion(input: {
     renewalWasOffBefore: alreadyOff,
     stripeSync: alreadyOff ? 'not_needed' : 'synced',
     wanderbiteSetCancelAt: false,
-    stripeAction: alreadyOff ? 'none' : 'cancel_at_period_end',
+    stripeAction: liveOff ? 'none' : 'cancel_at_period_end',
   };
 }
 
@@ -247,6 +267,12 @@ function parseOpenRow(data: unknown): OpenDeletionRow | null {
     confirmed_at: typeof record.confirmed_at === 'string' ? record.confirmed_at : null,
     wanderbite_set_cancel_at:
       typeof record.wanderbite_set_cancel_at === 'boolean' ? record.wanderbite_set_cancel_at : null,
+    delete_now_requested_at:
+      typeof record.delete_now_requested_at === 'string' ? record.delete_now_requested_at : null,
+    renewal_restore_on_undo:
+      typeof record.renewal_restore_on_undo === 'boolean' ? record.renewal_restore_on_undo : null,
+    renewal_restore_owed:
+      typeof record.renewal_restore_owed === 'boolean' ? record.renewal_restore_owed : null,
   };
 }
 
@@ -261,6 +287,15 @@ export async function readOpenDeletionForUser(userId: string): Promise<OpenDelet
   return parseOpenRow(data);
 }
 
+async function readOwedRestoreForUser(userId: string): Promise<OpenDeletionRow | null> {
+  const admin = await adminClient();
+  const { data, error } = await admin.rpc('read_owed_account_deletion_renewal_restore', {
+    p_user_id: userId,
+  });
+  if (error) throw new Error(error.message);
+  return parseOpenRow(data);
+}
+
 async function loadSubscriptionId(userId: string): Promise<string | null> {
   const admin = await adminClient();
   const { data, error } = await admin
@@ -270,6 +305,16 @@ async function loadSubscriptionId(userId: string): Promise<string | null> {
     .maybeSingle();
   if (error) throw new Error(error.message);
   return data?.stripe_subscription_id ?? null;
+}
+
+async function saveRenewalSnapshot(id: string, renewalWasOffBefore: boolean): Promise<boolean> {
+  const admin = await adminClient();
+  const { data, error } = await admin.rpc('record_account_deletion_renewal_before', {
+    p_id: id,
+    p_renewal_was_off_before: renewalWasOffBefore,
+  });
+  if (error) return false;
+  return data === true;
 }
 
 async function confirmSchedule(
@@ -295,6 +340,47 @@ async function markStripeFailed(id: string, message: string): Promise<void> {
   await admin.rpc('mark_account_deletion_stripe_failed', { p_id: id, p_error: message });
 }
 
+async function clearRenewalRestore(id: string): Promise<void> {
+  const admin = await adminClient();
+  await admin.rpc('clear_account_deletion_renewal_restore', { p_id: id });
+}
+
+async function restoreRenewalOnStripe(input: {
+  row: OpenDeletionRow;
+  stripe: DeletionStripePort;
+}): Promise<{ restored: boolean; subscriptionEnded: boolean; pending: boolean }> {
+  const subscriptionId = input.row.stripe_subscription_id;
+  if (!subscriptionId) {
+    await clearRenewalRestore(input.row.id);
+    return { restored: false, subscriptionEnded: false, pending: false };
+  }
+
+  try {
+    const live = await input.stripe.retrieve(subscriptionId);
+    if (subscriptionEnded(live)) {
+      await clearRenewalRestore(input.row.id);
+      return { restored: false, subscriptionEnded: true, pending: false };
+    }
+    if (live && !renewalAlreadyOff(live)) {
+      await clearRenewalRestore(input.row.id);
+      return { restored: true, subscriptionEnded: false, pending: false };
+    }
+    const params: { cancel_at_period_end?: boolean; cancel_at?: '' } = {
+      cancel_at_period_end: false,
+    };
+    if (input.row.wanderbite_set_cancel_at === true) params.cancel_at = '';
+    await input.stripe.update(subscriptionId, params, stripeIdempotencyKey(input.row.id, 'restore'));
+    await clearRenewalRestore(input.row.id);
+    return { restored: true, subscriptionEnded: false, pending: false };
+  } catch (err) {
+    console.error('[account-deletion] renewal restore failed', {
+      requestId: input.row.id,
+      message: err instanceof Error ? err.message : 'restore failed',
+    });
+    return { restored: false, subscriptionEnded: false, pending: true };
+  }
+}
+
 export async function finishDeletionRequest(input: {
   userId: string;
   deleteNow: boolean;
@@ -315,7 +401,7 @@ export async function finishDeletionRequest(input: {
   }
   if (!row) return { ok: false, error: ACCOUNT_DELETION_SCHEDULE_FAILED };
 
-  const deleteNow = input.deleteNow || row.mode === 'delete_now';
+  const deleteNow = wantsDeleteNow(row, input.deleteNow);
   if (row.confirmed_at && row.scheduled_for && row.mode && !(deleteNow && row.mode !== 'delete_now')) {
     return {
       ok: true,
@@ -335,12 +421,23 @@ export async function finishDeletionRequest(input: {
     return { ok: false, error: ACCOUNT_DELETION_SCHEDULE_FAILED };
   }
 
+  if (row.renewal_was_off_before == null) {
+    const snapshot = subscription ? renewalAlreadyOff(subscription) : false;
+    const saved = await saveRenewalSnapshot(row.id, snapshot);
+    if (!saved) {
+      console.error('[account-deletion] renewal snapshot write failed', { requestId: row.id });
+      return { ok: false, error: ACCOUNT_DELETION_SCHEDULE_FAILED };
+    }
+    row = { ...row, renewal_was_off_before: snapshot };
+  }
+
   const requestedAt = new Date(row.requested_at);
   const plan = planScheduledDeletion({
     subscription,
     requestedAt: Number.isNaN(requestedAt.getTime()) ? now : requestedAt,
     now,
     deleteNow,
+    renewalWasOffBefore: row.renewal_was_off_before,
   });
   if (!plan.ok) return plan;
 
@@ -357,7 +454,8 @@ export async function finishDeletionRequest(input: {
       }
     }
     if (plan.stripeAction === 'cancel_now' && plan.stripeSubscriptionId) {
-      if (subscription && subscription.status !== 'canceled') {
+      const live = await stripe.retrieve(plan.stripeSubscriptionId);
+      if (live && live.status !== 'canceled' && live.status !== 'incomplete_expired') {
         await stripe.cancel(
           plan.stripeSubscriptionId,
           stripeIdempotencyKey(row.id, 'delete_now'),
@@ -397,6 +495,7 @@ export async function undoScheduledDeletion(input: {
       ok: true;
       renewalWasOffBefore: boolean;
       subscriptionEnded: boolean;
+      renewalRestorePending: boolean;
     }
   | { ok: false; error: string }
 > {
@@ -413,32 +512,108 @@ export async function undoScheduledDeletion(input: {
     renewal_was_off_before?: unknown;
     stripe_subscription_id?: unknown;
     wanderbite_set_cancel_at?: unknown;
+    renewal_restore_owed?: unknown;
+    renewal_restore_on_undo?: unknown;
   };
   if (typeof cancelled.id !== 'string') {
     return { ok: false, error: ACCOUNT_DELETION_UNDO_REFUSED };
   }
 
-  const renewalWasOffBefore = cancelled.renewal_was_off_before === true;
+  const restoreOwed = cancelled.renewal_restore_owed === true;
+  const restoreOnUndo = cancelled.renewal_restore_on_undo === true;
+  const renewalWasOffBefore =
+    cancelled.renewal_was_off_before === true && !restoreOnUndo && !restoreOwed;
   const subscriptionId =
     typeof cancelled.stripe_subscription_id === 'string'
       ? cancelled.stripe_subscription_id
       : before?.stripe_subscription_id ?? null;
 
-  let subscriptionEnded = false;
-  if (subscriptionId) {
-    const live = await stripe.retrieve(subscriptionId);
-    if (!live || live.status === 'canceled' || live.status === 'incomplete_expired') {
-      subscriptionEnded = true;
-    } else if (!renewalWasOffBefore) {
-      const params: { cancel_at_period_end?: boolean; cancel_at?: '' } = {
-        cancel_at_period_end: false,
-      };
-      if (cancelled.wanderbite_set_cancel_at === true) params.cancel_at = '';
-      await stripe.update(subscriptionId, params, stripeIdempotencyKey(cancelled.id, 'undo'));
+  if (!restoreOwed) {
+    let ended = false;
+    if (subscriptionId) {
+      try {
+        const live = await stripe.retrieve(subscriptionId);
+        ended = subscriptionEnded(live);
+      } catch (err) {
+        console.error('[account-deletion] undo retrieve failed', err);
+      }
     }
+    return {
+      ok: true,
+      renewalWasOffBefore,
+      subscriptionEnded: ended,
+      renewalRestorePending: false,
+    };
   }
 
-  return { ok: true, renewalWasOffBefore, subscriptionEnded };
+  const restoreRow: OpenDeletionRow = {
+    id: cancelled.id,
+    user_id: input.userId,
+    status: 'cancelled',
+    requested_at: before?.requested_at ?? '',
+    scheduled_for: before?.scheduled_for ?? null,
+    mode: before?.mode ?? null,
+    stripe_subscription_id: subscriptionId,
+    renewal_was_off_before:
+      typeof cancelled.renewal_was_off_before === 'boolean'
+        ? cancelled.renewal_was_off_before
+        : null,
+    stripe_sync: before?.stripe_sync ?? null,
+    confirmed_at: before?.confirmed_at ?? null,
+    wanderbite_set_cancel_at:
+      cancelled.wanderbite_set_cancel_at === true
+        ? true
+        : before?.wanderbite_set_cancel_at ?? false,
+    delete_now_requested_at: before?.delete_now_requested_at ?? null,
+    renewal_restore_on_undo: restoreOnUndo,
+    renewal_restore_owed: true,
+  };
+
+  const restored = await restoreRenewalOnStripe({ row: restoreRow, stripe });
+  return {
+    ok: true,
+    renewalWasOffBefore: false,
+    subscriptionEnded: restored.subscriptionEnded,
+    renewalRestorePending: restored.pending,
+  };
+}
+
+async function completeScheduledDeleteNowIfEnded(input: {
+  row: OpenDeletionRow;
+  stripe: DeletionStripePort;
+  now: Date;
+}): Promise<void> {
+  if (!input.row.stripe_subscription_id) {
+    await finishDeletionRequest({
+      userId: input.row.user_id,
+      deleteNow: true,
+      stripe: input.stripe,
+      now: input.now,
+    });
+    return;
+  }
+  const live = await input.stripe.retrieve(input.row.stripe_subscription_id);
+  if (!subscriptionEnded(live)) return;
+  await finishDeletionRequest({
+    userId: input.row.user_id,
+    deleteNow: true,
+    stripe: input.stripe,
+    now: input.now,
+  });
+}
+
+async function retryOwedRenewalRestore(input: {
+  row: OpenDeletionRow;
+  stripe: DeletionStripePort;
+}): Promise<void> {
+  const open = await readOpenDeletionForUser(input.row.user_id);
+  if (open) {
+    await clearRenewalRestore(input.row.id);
+    return;
+  }
+  const owed = await readOwedRestoreForUser(input.row.user_id);
+  if (!owed || owed.id !== input.row.id || owed.renewal_restore_owed !== true) return;
+  await restoreRenewalOnStripe({ row: owed, stripe: input.stripe });
 }
 
 export async function reconcileAccountDeletionStripe(input: {
@@ -455,6 +630,8 @@ export async function reconcileAccountDeletionStripe(input: {
   if (input.userId) {
     const one = await readOpenDeletionForUser(input.userId);
     if (one) rows.push(one);
+    const owed = await readOwedRestoreForUser(input.userId);
+    if (owed) rows.push(owed);
   } else {
     const { data, error } = await admin.rpc('list_open_account_deletions_for_reconcile');
     if (error) {
@@ -470,13 +647,27 @@ export async function reconcileAccountDeletionStripe(input: {
 
   for (const row of rows) {
     try {
+      if (row.status === 'cancelled' && row.renewal_restore_owed === true) {
+        await retryOwedRenewalRestore({ row, stripe });
+        continue;
+      }
       if (!row.confirmed_at || row.stripe_sync === 'unconfirmed' || row.stripe_sync === 'failed') {
         await finishDeletionRequest({
           userId: row.user_id,
-          deleteNow: row.mode === 'delete_now',
+          deleteNow: wantsDeleteNow(row, false),
           stripe,
           now,
         });
+        continue;
+      }
+      if (
+        row.delete_now_requested_at &&
+        row.mode !== 'delete_now' &&
+        row.confirmed_at &&
+        row.scheduled_for &&
+        new Date(row.scheduled_for).getTime() > now.getTime()
+      ) {
+        await completeScheduledDeleteNowIfEnded({ row, stripe, now });
         continue;
       }
       if (
@@ -493,16 +684,28 @@ export async function reconcileAccountDeletionStripe(input: {
         continue;
       }
       if (renewalAlreadyOff(live)) {
-        if (row.renewal_was_off_before !== true) {
-          await admin.rpc('mark_account_deletion_renewal_off', { p_id: row.id });
-        }
         continue;
       }
+
+      const fresh = await readOpenDeletionForUser(row.user_id);
+      if (
+        !fresh ||
+        fresh.id !== row.id ||
+        fresh.status !== 'pending' ||
+        !fresh.confirmed_at ||
+        fresh.mode === 'delete_now' ||
+        !fresh.scheduled_for ||
+        new Date(fresh.scheduled_for).getTime() <= now.getTime()
+      ) {
+        continue;
+      }
+
       await stripe.update(
         row.stripe_subscription_id,
         { cancel_at_period_end: true },
         stripeIdempotencyKey(row.id, 'reconcile_off'),
       );
+      await admin.rpc('mark_account_deletion_renewal_restore_on_undo', { p_id: row.id });
     } catch (err) {
       console.error('[account-deletion] reconcile row failed', {
         requestId: row.id,

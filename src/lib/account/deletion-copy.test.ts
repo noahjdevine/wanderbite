@@ -29,4 +29,16 @@ describe('deletion copy', () => {
       undoConfirmationCopy({ renewalWasOffBefore: false, subscriptionEnded: true }),
     ).toContain('cannot be restored');
   });
+
+  it('says the account is kept and renewal is not back on yet when restore is still owed', () => {
+    expect(
+      undoConfirmationCopy({
+        renewalWasOffBefore: false,
+        subscriptionEnded: false,
+        renewalRestorePending: true,
+      }),
+    ).toBe(
+      'Your account is kept. Renewal is not back on yet. We will keep trying. Check Manage billing.',
+    );
+  });
 });
