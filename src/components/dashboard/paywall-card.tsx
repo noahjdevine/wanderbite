@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
+import { consumeCheckoutWelcome } from '@/app/actions/checkout-success';
 import {
   Card,
   CardContent,
@@ -42,25 +42,18 @@ export function PaywallCard({ email: _email }: PaywallCardProps) {
 }
 
 /**
- * Shows a welcome toast when returning from Stripe checkout (?checkout=success or legacy ?success=true).
+ * Shows a welcome toast only when the server confirmed active membership
+ * after this member's own completed checkout.
  */
-export function SubscriptionSuccessToast() {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
+export function SubscriptionSuccessToast({ welcomeReady }: { welcomeReady: boolean }) {
   const toastShown = useRef(false);
 
   useEffect(() => {
-    if (toastShown.current) return;
-    const legacySuccess = searchParams.get('success');
-    const checkoutSuccess = searchParams.get('checkout');
-    if (legacySuccess === 'true' || checkoutSuccess === 'success') {
-      toastShown.current = true;
-      toast.success('Welcome to the Club!');
-      router.replace(pathname || '/', { scroll: false });
-      router.refresh();
-    }
-  }, [searchParams, router, pathname]);
+    if (!welcomeReady || toastShown.current) return;
+    toastShown.current = true;
+    toast.success('Welcome to the Club!');
+    void consumeCheckoutWelcome();
+  }, [welcomeReady]);
 
   return null;
 }

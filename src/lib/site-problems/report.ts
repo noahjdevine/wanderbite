@@ -82,6 +82,7 @@ export function sanitizeReportPagePath(value: unknown): string | null {
   if (!query) return pathname;
   const params = new URLSearchParams(query.slice(1));
   stripSensitiveSearchParams(params);
+  params.delete('session_id');
   const qs = params.toString();
   return qs ? `${pathname}?${qs}` : pathname;
 }
