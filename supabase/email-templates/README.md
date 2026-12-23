@@ -51,7 +51,7 @@ The **Reset password** template should use this URL for the button and the plain
 
 Transactional mail still ships from Supabase’s shared domain (**e.g. `noreply@mail.app.supabase.io`**) until you add **custom SMTP** under **Project Settings → Authentication → SMTP**.
 
-Good providers: **Resend**, **Postmark**, **SendGrid**. Configure **SPF/DKIM** for your domain so you can send from `hello@wanderbite.com` or `noreply@wanderbite.com` (or your live domain).
+Good providers: **Resend**, **Postmark**, **SendGrid**. Configure **SPF/DKIM** for your domain so you can send from `hello@wanderbite.co` or `noreply@wanderbite.co` (or your live domain).
 
 ## Files in this folder
 

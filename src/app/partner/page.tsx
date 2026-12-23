@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { SUPPORT_EMAIL } from '@/lib/contact';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,7 +13,7 @@ export default function PartnerFallbackPage() {
       <h1 className="wb-partner-title">Partner Portal</h1>
       <p className="wb-partner-lede">
         Looking for your partner portal? Contact{' '}
-        <a href="mailto:support@wanderbite.com">support@wanderbite.com</a>{' '}
+        <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>{' '}
         and we&apos;ll send you your unique login link.
       </p>
       <p className="wb-partner-fine">

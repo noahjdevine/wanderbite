@@ -57,7 +57,7 @@ export const MAX_COST_CAP_MICRODOLLARS = 5_000_000;
 export const BRIEFING_OUTPUT_DIR = '.briefings';
 /** Identifies this operator script. Accept headers are browser-like; the UA stays explicit. */
 export const BRIEFING_USER_AGENT =
-  'WanderbiteBriefingResearchBot/1.0 (+https://wanderbite.com; first-visit research)';
+  'WanderbiteBriefingResearchBot/1.0 (+https://wanderbite.co; first-visit research)';
 
 /** Path or link text that often holds first-visit detail on an official site. */
 export const BRIEFING_SUBPAGE_HINTS = [

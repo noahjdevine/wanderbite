@@ -1,4 +1,5 @@
 import { redirect } from 'next/navigation';
+import { SUPPORT_EMAIL } from '@/lib/contact';
 import { createClient } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
@@ -25,8 +26,8 @@ export default async function SuggestPage() {
         </h1>
         <p className="mt-2 text-muted-foreground">
           Have a spot you’d love to see in Wanderbite? We’re all ears. This feature is coming soon—for now, reach out to us at{' '}
-          <a href="mailto:hello@wanderbite.com" className="text-primary underline hover:no-underline">
-            hello@wanderbite.com
+          <a href={`mailto:${SUPPORT_EMAIL}`} className="text-primary underline hover:no-underline">
+            {SUPPORT_EMAIL}
           </a>
           .
         </p>

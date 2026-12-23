@@ -11,6 +11,7 @@ import {
   Section,
   Text,
 } from '@react-email/components';
+import { SUPPORT_EMAIL } from '@/lib/contact';
 
 const ACCENT = '#E85D26';
 
@@ -173,8 +174,8 @@ export function SubscriptionConfirmationEmail({
               Rules
             </Link>
             {' · '}
-            <Link href="mailto:support@wanderbite.com" style={{ color: ACCENT }}>
-              support@wanderbite.com
+            <Link href={`mailto:${SUPPORT_EMAIL}`} style={{ color: ACCENT }}>
+              {SUPPORT_EMAIL}
             </Link>
           </Text>
         </Container>

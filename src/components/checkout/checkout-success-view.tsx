@@ -7,6 +7,7 @@ import {
   checkoutSuccessCopy,
   type CheckoutSuccessState,
 } from '@/lib/checkout-success';
+import { SUPPORT_EMAIL } from '@/lib/contact';
 
 type CheckoutSuccessViewProps = {
   state: CheckoutSuccessState;
@@ -76,10 +77,10 @@ export function CheckoutSuccessView({
         <p className="mt-6 text-sm text-muted-foreground">
           Need help?{' '}
           <a
-            href="mailto:support@wanderbite.co"
+            href={`mailto:${SUPPORT_EMAIL}`}
             className="font-medium text-primary underline-offset-2 hover:underline"
           >
-            support@wanderbite.co
+            {SUPPORT_EMAIL}
           </a>
         </p>
       ) : null}

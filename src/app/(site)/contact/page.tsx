@@ -1,3 +1,5 @@
+import { PRIVACY_EMAIL, SUPPORT_EMAIL } from '@/lib/contact';
+
 export default function ContactPage() {
   return (
     <main>
@@ -12,7 +14,7 @@ export default function ContactPage() {
           <h2>Support</h2>
           <p>For account, subscription, challenge, or redemption questions:</p>
           <p>
-            <a href="mailto:support@wanderbite.com">support@wanderbite.com</a>
+            <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>
           </p>
 
           <h2>Privacy</h2>
@@ -21,7 +23,7 @@ export default function ContactPage() {
             privacy questions:
           </p>
           <p>
-            <a href="mailto:privacy@wanderbite.com">privacy@wanderbite.com</a>
+            <a href={`mailto:${PRIVACY_EMAIL}`}>{PRIVACY_EMAIL}</a>
           </p>
 
           <h2>Mailing Address</h2>

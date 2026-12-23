@@ -11,6 +11,10 @@ import RulesPage from './rules/page';
 import RulesLayout from './rules/layout';
 import TermsPage from './terms/page';
 import TermsLayout from './terms/layout';
+import { PRIVACY_EMAIL, SUPPORT_EMAIL } from '@/lib/contact';
+
+const CONTACT_NOTICE =
+  "To reach us, email privacy@wanderbite.co for privacy requests or support@wanderbite.co for anything else. Please don't use the wanderbite.com addresses listed below.";
 
 afterEach(() => cleanup());
 
@@ -131,11 +135,11 @@ describe.each([
 describe('contact links', () => {
   it('keeps the mailto addresses and has no fields to submit', () => {
     renderReading(ContactLayout, ContactPage);
-    expect(screen.getByRole('link', { name: 'support@wanderbite.com' }).getAttribute('href')).toBe(
-      'mailto:support@wanderbite.com',
+    expect(screen.getByRole('link', { name: SUPPORT_EMAIL }).getAttribute('href')).toBe(
+      `mailto:${SUPPORT_EMAIL}`,
     );
-    expect(screen.getByRole('link', { name: 'privacy@wanderbite.com' }).getAttribute('href')).toBe(
-      'mailto:privacy@wanderbite.com',
+    expect(screen.getByRole('link', { name: PRIVACY_EMAIL }).getAttribute('href')).toBe(
+      `mailto:${PRIVACY_EMAIL}`,
     );
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.getByText('5900 Balcones Drive #23572')).toBeTruthy();
@@ -148,6 +152,8 @@ describe('legal hrefs', () => {
     const { container: terms } = renderReading(TermsLayout, TermsPage);
     expect(hrefsOf(terms)).toEqual(
       expect.arrayContaining([
+        { name: SUPPORT_EMAIL, href: `mailto:${SUPPORT_EMAIL}` },
+        { name: PRIVACY_EMAIL, href: `mailto:${PRIVACY_EMAIL}` },
         { name: 'support@wanderbite.com', href: 'mailto:support@wanderbite.com' },
         { name: 'privacy@wanderbite.com', href: 'mailto:privacy@wanderbite.com' },
         { name: 'Privacy Policy', href: '/privacy' },
@@ -159,6 +165,8 @@ describe('legal hrefs', () => {
     const { container: privacy } = renderReading(PrivacyLayout, PrivacyPage);
     expect(hrefsOf(privacy)).toEqual(
       expect.arrayContaining([
+        { name: PRIVACY_EMAIL, href: `mailto:${PRIVACY_EMAIL}` },
+        { name: SUPPORT_EMAIL, href: `mailto:${SUPPORT_EMAIL}` },
         { name: 'privacy@wanderbite.com', href: 'mailto:privacy@wanderbite.com' },
         { name: 'support@wanderbite.com', href: 'mailto:support@wanderbite.com' },
         { name: 'Terms of Service', href: '/terms' },
@@ -169,10 +177,48 @@ describe('legal hrefs', () => {
     const { container: rules } = renderReading(RulesLayout, RulesPage);
     expect(hrefsOf(rules)).toEqual(
       expect.arrayContaining([
-        { name: 'support@wanderbite.com', href: 'mailto:support@wanderbite.com' },
+        { name: SUPPORT_EMAIL, href: `mailto:${SUPPORT_EMAIL}` },
         { name: 'Terms of Service', href: '/terms' },
         { name: 'Privacy Policy', href: '/privacy' },
       ]),
     );
+  });
+});
+
+describe('legal contact notice', () => {
+  it.each([
+    ['privacy', PrivacyLayout, PrivacyPage],
+    ['terms', TermsLayout, TermsPage],
+  ] as const)('shows the .co notice above the %s document', (_route, Layout, Page) => {
+    const { container } = renderReading(Layout, Page);
+    const notice = container.querySelector('.wb-reading-notice');
+    expect(notice).toBeTruthy();
+    expect((notice?.textContent ?? '').replace(/\s+/g, ' ').trim()).toBe(CONTACT_NOTICE);
+    expect(notice?.querySelector(`a[href="mailto:${PRIVACY_EMAIL}"]`)?.textContent).toBe(
+      PRIVACY_EMAIL,
+    );
+    expect(notice?.querySelector(`a[href="mailto:${SUPPORT_EMAIL}"]`)?.textContent).toBe(
+      SUPPORT_EMAIL,
+    );
+    const article = container.querySelector('article');
+    expect(article).toBeTruthy();
+    expect(
+      Boolean(
+        notice &&
+          article &&
+          notice.compareDocumentPosition(article) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(container.textContent).not.toContain('hello@wanderbite');
+  });
+
+  it.each([
+    ['contact', ContactLayout, ContactPage],
+    ['rules', RulesLayout, RulesPage],
+  ] as const)('does not add the notice on %s', (_route, Layout, Page) => {
+    const { container } = renderReading(Layout, Page);
+    expect(container.querySelector('.wb-reading-notice')).toBeNull();
+    expect(container.textContent).not.toContain(CONTACT_NOTICE);
   });
 });

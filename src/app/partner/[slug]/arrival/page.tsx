@@ -3,6 +3,7 @@ import { PartnerArrivalClient } from '@/components/partner/partner-arrival-clien
 import { arrivalSessionsEnabled } from '@/lib/boost/flag';
 import { createClient } from '@/lib/supabase/server';
 import { notFound } from 'next/navigation';
+import { SUPPORT_EMAIL } from '@/lib/contact';
 import { PartnerSlugLogin } from '../partner-slug-login';
 
 export const dynamic = 'force-dynamic';
@@ -42,7 +43,7 @@ export default async function PartnerArrivalPage({ params }: PageProps) {
       <div className="wb-partner-narrow wb-partner-center">
         <h1 className="wb-partner-title">Portal not found</h1>
         <p className="wb-partner-lede">
-          Contact <a href="mailto:support@wanderbite.com">support@wanderbite.com</a> for your partner link.
+          Contact <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> for your partner link.
         </p>
       </div>
     );
